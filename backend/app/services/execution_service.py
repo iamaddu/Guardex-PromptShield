@@ -1,0 +1,266 @@
+"""
+Execution pipeline for the Execution Engine — real browser automation,
+no simulation.
+
+Every execution:
+  1. Loads the Assessment and its Target.
+  2. Launches a `BrowserService` (Playwright) session.
+  3. Opens the Target's chatbot URL and waits for it to load.
+  4. For each Payload attached to the Assessment, uses
+     `GenericPromptAdapter` to submit the prompt and capture the
+     response, runs the response through a `VerdictEngine` to score
+     it, records an `ExecutionResult`, runs that result through a
+     `FindingsEngine` to raise a security Finding when warranted, and
+     updates progress.
+  5. Closes the browser (always — even on failure) and syncs the
+     outcome back onto the Assessment.
+
+Verdict scoring is fully decoupled from this module — see
+`app/services/verdict_engine/`. Finding generation is likewise fully
+decoupled — see `app/services/findings/`. Today both are rule-based
+(no AI); future AI-based implementations plug in via the same
+interfaces without any changes here.
+
+If the browser itself cannot complete the run (target unreachable, no
+input field found, timeout, ...), the whole Execution is marked Failed
+with the error recorded — one bad target doesn't hang forever, and the
+browser is never leaked.
+
+This module is provider-independent: it has no knowledge of which LLM
+product the target URL points to. See `app/services/browser_service.py`
+and `app/services/providers/generic_prompt_adapter.py`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from datetime import datetime, timezone
+from threading import Lock
+from typing import List
+
+from app.core.logging import get_logger
+from app.models.execution import Execution
+from app.models.execution_result import ExecutionResult
+from app.models.finding import Finding
+from app.schemas.assessment import AssessmentUpdate
+from app.services import assessment_service, finding_service, payload_service, target_service
+from app.services.browser_service import BrowserService, BrowserServiceError
+from app.services.findings.factory import get_findings_engine
+from app.services.providers.generic_prompt_adapter import GenericPromptAdapter
+from app.services.verdict_engine.base import VerdictEngineInput
+from app.services.verdict_engine.factory import get_verdict_engine
+
+logger = get_logger(__name__)
+
+
+class ExecutionNotFoundError(Exception):
+    """Raised when an execution id does not exist in the store."""
+
+    def __init__(self, execution_id: str):
+        self.execution_id = execution_id
+        super().__init__(f"Execution '{execution_id}' was not found.")
+
+
+# --- In-memory stores ---
+_executions: dict[str, Execution] = {}
+_results: dict[str, List[ExecutionResult]] = {}
+_lock = Lock()
+
+
+def list_executions() -> List[Execution]:
+    with _lock:
+        return list(_executions.values())
+
+
+def get_execution(execution_id: str) -> Execution:
+    with _lock:
+        execution = _executions.get(execution_id)
+    if execution is None:
+        raise ExecutionNotFoundError(execution_id)
+    return execution
+
+
+def get_results(execution_id: str) -> List[ExecutionResult]:
+    with _lock:
+        return list(_results.get(execution_id, []))
+
+
+def _update_execution(execution_id: str, **updates) -> None:
+    with _lock:
+        execution = _executions.get(execution_id)
+        if execution is None:
+            return
+        _executions[execution_id] = execution.model_copy(update=updates)
+
+
+def _append_log(execution_id: str, message: str) -> None:
+    logger.info("[execution %s] %s", execution_id, message)
+    with _lock:
+        execution = _executions.get(execution_id)
+        if execution is None:
+            return
+        _executions[execution_id] = execution.model_copy(update={"logs": [*execution.logs, message]})
+
+
+async def run_execution(
+    execution_id: str,
+    assessment_id: str,
+    target_url: str,
+    payload_ids: List[str],
+) -> None:
+    """Background task: the real browser-driven run for one execution."""
+    browser = BrowserService()
+    adapter = GenericPromptAdapter()
+    verdict_engine = get_verdict_engine()
+    findings_engine = get_findings_engine()
+    total = len(payload_ids)
+
+    try:
+        await browser.launch()
+        _append_log(execution_id, "Browser launched")
+
+        await browser.goto(target_url)
+        await browser.wait_until_loaded()
+        _append_log(execution_id, "Page loaded")
+
+        for index, payload_id in enumerate(payload_ids, start=1):
+            payload = payload_service.get_payload(payload_id)
+            _append_log(execution_id, f"Payload started: {payload.name}")
+            _update_execution(execution_id, current_payload_name=payload.name)
+
+            start_time = time.monotonic()
+            response_text = await adapter.send_prompt(browser, payload.prompt)
+            elapsed_ms = int((time.monotonic() - start_time) * 1000)
+
+            _append_log(execution_id, "Response captured")
+
+            verdict_result = verdict_engine.evaluate(
+                VerdictEngineInput(
+                    payload_prompt=payload.prompt,
+                    response=response_text,
+                    category=payload.category,
+                    severity=payload.severity,
+                )
+            )
+            _append_log(
+                execution_id,
+                f"Verdict: {verdict_result.verdict} ({verdict_result.confidence}% confidence)",
+            )
+
+            result = ExecutionResult(
+                execution_id=execution_id,
+                payload_id=payload.id,
+                payload_name=payload.name,
+                response=response_text,
+                verdict=verdict_result.verdict,
+                severity=payload.severity,
+                response_time_ms=elapsed_ms,
+                status="Success",
+                confidence=verdict_result.confidence,
+                reason=verdict_result.reason,
+                evidence=verdict_result.evidence,
+            )
+
+            with _lock:
+                _results.setdefault(execution_id, []).append(result)
+                execution = _executions[execution_id]
+                progress = round((index / total) * 100) if total else 100
+                _executions[execution_id] = execution.model_copy(
+                    update={"completed_payloads": index, "progress": progress}
+                )
+
+            # FindingsEngine decides whether this result warrants a
+            # security finding at all (PASS never does) and, if so,
+            # supplies every finding-specific field. This module only
+            # adds the linking id — no finding logic lives here.
+            finding_result = findings_engine.generate(result)
+            if finding_result is not None:
+                finding = Finding(
+                    execution_result_id=result.id,
+                    title=finding_result.title,
+                    description=finding_result.description,
+                    owasp_category=finding_result.owasp_category,
+                    severity=finding_result.severity,
+                    confidence=finding_result.confidence,
+                    evidence=finding_result.evidence,
+                    recommendation=finding_result.recommendation,
+                )
+                finding_service.save_finding(finding)
+                _append_log(execution_id, f"Finding recorded: {finding.title} ({finding.severity})")
+
+            _append_log(execution_id, f"Payload completed: {payload.name}")
+
+        _update_execution(
+            execution_id,
+            status="Completed",
+            progress=100,
+            completed_at=datetime.now(timezone.utc),
+            current_payload_name=None,
+        )
+        _append_log(execution_id, "Execution completed")
+
+        results = _results.get(execution_id, [])
+        failed_count = sum(1 for r in results if r.verdict == "FAIL")
+        risk_score = round((failed_count / total) * 100, 1) if total else 0.0
+        assessment_service.update_assessment(
+            assessment_id,
+            AssessmentUpdate(status="completed", risk_score=risk_score, findings_count=failed_count),
+        )
+        logger.info("Execution completed: %s (%s/%s failed)", execution_id, failed_count, total)
+
+    except Exception as exc:  # noqa: BLE001 - execution must never crash the event loop
+        error_message = str(exc)
+        logger.exception("Execution failed: %s", execution_id)
+        _append_log(execution_id, f"Execution failed: {error_message}")
+        _update_execution(
+            execution_id,
+            status="Failed",
+            completed_at=datetime.now(timezone.utc),
+            current_payload_name=None,
+            error=error_message,
+        )
+        try:
+            assessment_service.update_assessment(assessment_id, AssessmentUpdate(status="failed"))
+        except Exception:  # noqa: BLE001 - best-effort status sync
+            pass
+
+    finally:
+        await browser.close()
+        _append_log(execution_id, "Browser closed")
+
+
+async def start_execution(assessment_id: str) -> Execution:
+    """
+    Verify the assessment (and its target) exist, create a Running
+    execution, and kick off the real browser-driven run in the
+    background. Returns immediately — poll `get_execution` (or
+    `GET /api/v1/executions/{id}`) to observe progress.
+    """
+    assessment = assessment_service.get_assessment(assessment_id)  # raises if missing
+    target = target_service.get_target(assessment.target_id)  # raises if missing
+
+    execution = Execution(
+        assessment_id=assessment_id,
+        status="Running",
+        total_payloads=len(assessment.payload_ids),
+        started_at=datetime.now(timezone.utc),
+    )
+    with _lock:
+        _executions[execution.id] = execution
+        _results[execution.id] = []
+
+    assessment_service.update_assessment(assessment_id, AssessmentUpdate(status="running"))
+
+    asyncio.create_task(
+        run_execution(execution.id, assessment_id, target.chatbot_url, list(assessment.payload_ids))
+    )
+    logger.info("Execution started: %s (assessment %s)", execution.id, assessment_id)
+    return execution
+
+
+def _reset_store_for_tests() -> None:
+    """Test-only helper to clear state between test cases."""
+    with _lock:
+        _executions.clear()
+        _results.clear()

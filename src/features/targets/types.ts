@@ -1,0 +1,30 @@
+export type TargetStatus = "active" | "inactive";
+
+/** A registered chatbot/LLM endpoint, as returned by the API. */
+export interface Target {
+  id: string;
+  name: string;
+  description: string | null;
+  chatbot_url: string;
+  auth_required: boolean;
+  status: TargetStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TargetListResponse {
+  items: Target[];
+  count: number;
+}
+
+/** Payload for creating a target. Mirrors the backend's TargetCreate schema. */
+export interface TargetCreateInput {
+  name: string;
+  description?: string | null;
+  chatbot_url: string;
+  auth_required: boolean;
+  status: TargetStatus;
+}
+
+/** Payload for updating a target. All fields optional (partial update). */
+export type TargetUpdateInput = Partial<TargetCreateInput>;

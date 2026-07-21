@@ -1,0 +1,105 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /*
+      PromptShield token system — dark cybersecurity enterprise theme.
+      All colors are HSL triplets (no leading hsl()) so Tailwind can
+      compose them with opacity modifiers, e.g. bg-primary/20.
+    */
+
+    /* base surfaces */
+    --background: 222 28% 6%;        /* near-black, cool blue cast */
+    --surface: 222 24% 9%;           /* card base, pre-glass */
+    --surface-raised: 222 22% 12%;
+    --card: 222 24% 9%;
+    --card-foreground: 210 20% 92%;
+
+    /* text */
+    --foreground: 210 20% 92%;
+    --muted: 222 16% 16%;
+    --muted-foreground: 218 12% 60%;
+
+    /* borders / rings */
+    --border: 222 18% 18%;
+    --input: 222 18% 18%;
+    --ring: 217 100% 70%;
+
+    /* brand accent — electric indigo-blue (signature color) */
+    --primary: 217 100% 68%;
+    --primary-foreground: 222 28% 6%;
+
+    /* secondary — used for neutral chips/buttons */
+    --secondary: 222 20% 14%;
+    --secondary-foreground: 210 20% 92%;
+
+    /* accent — teal, reserved for "passed / secure" states */
+    --accent: 168 70% 45%;
+    --accent-foreground: 222 28% 6%;
+
+    /* severity colors */
+    --destructive: 350 89% 68%;      /* critical */
+    --destructive-foreground: 222 28% 6%;
+    --warning: 38 92% 58%;           /* medium/high */
+    --warning-foreground: 222 28% 6%;
+
+    --radius: 0.75rem;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-feature-settings: "cv11", "ss01";
+    font-variation-settings: normal;
+  }
+  ::selection {
+    @apply bg-primary/30 text-foreground;
+  }
+
+  /* visible keyboard focus, always */
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+}
+
+@layer components {
+  /* glassmorphism — reserved for cards only, per design spec */
+  .glass-panel {
+    @apply bg-surface/70 backdrop-blur-md border border-white/[0.06] shadow-glass;
+  }
+
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--border)) transparent;
+  }
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    background-color: hsl(var(--border));
+    border-radius: 9999px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,82 @@
+"""
+Security Assessment endpoints.
+
+An Assessment pairs one Target with a set of Payloads. There is no
+execution engine yet (no Playwright/Selenium, no OWASP detection, no
+automated risk scoring) — this is CRUD-only record-keeping. Data lives
+in memory only for now — see `app/services/assessment_service.py`.
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException, status
+
+from app.core.logging import get_logger
+from app.schemas.assessment import (
+    AssessmentCreate,
+    AssessmentListResponse,
+    AssessmentRead,
+    AssessmentUpdate,
+)
+from app.services import assessment_service
+from app.services.assessment_service import AssessmentNotFoundError, InvalidReferenceError
+
+logger = get_logger(__name__)
+
+router = APIRouter(prefix="/assessments", tags=["Assessments"])
+
+
+@router.get(
+    "",
+    response_model=AssessmentListResponse,
+    summary="List assessments",
+    description="Returns every configured assessment.",
+)
+def get_assessments() -> AssessmentListResponse:
+    items = assessment_service.list_assessments()
+    return AssessmentListResponse(items=items, count=len(items))
+
+
+@router.post(
+    "",
+    response_model=AssessmentRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a new assessment",
+)
+def create_assessment(payload: AssessmentCreate) -> AssessmentRead:
+    try:
+        created = assessment_service.create_assessment(payload)
+    except InvalidReferenceError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    logger.info("Assessment created: %s (%s)", created.id, created.name)
+    return created
+
+
+@router.put(
+    "/{assessment_id}",
+    response_model=AssessmentRead,
+    summary="Update an existing assessment",
+)
+def update_assessment(assessment_id: str, payload: AssessmentUpdate) -> AssessmentRead:
+    try:
+        updated = assessment_service.update_assessment(assessment_id, payload)
+    except AssessmentNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except InvalidReferenceError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    logger.info("Assessment updated: %s", updated.id)
+    return updated
+
+
+@router.delete(
+    "/{assessment_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
+    summary="Delete an assessment",
+)
+def delete_assessment(assessment_id: str) -> None:
+    try:
+        assessment_service.delete_assessment(assessment_id)
+    except AssessmentNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    logger.info("Assessment deleted: %s", assessment_id)

@@ -1,0 +1,65 @@
+"""
+Application configuration.
+
+All configuration is environment-based via Pydantic Settings. Nothing
+here is hardcoded — values are read from environment variables (or a
+local `.env` file during development) so the same code can move from
+local dev to staging to production without code changes.
+"""
+
+from functools import lru_cache
+from typing import List, Literal
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Central application settings, populated from the environment."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    # --- App metadata ---
+    APP_NAME: str = "PromptShield API"
+    APP_VERSION: str = "0.1.0"
+    ENVIRONMENT: Literal["development", "staging", "production"] = "development"
+    DEBUG: bool = False
+
+    # --- API ---
+    API_V1_PREFIX: str = "/api/v1"
+
+    # --- CORS ---
+    # Comma-separated list of allowed origins, e.g.
+    # "http://localhost:5173,http://127.0.0.1:5173". Stored as a raw
+    # string (not List[...]) so pydantic-settings doesn't attempt to
+    # JSON-decode it; `cors_origins` below parses it safely.
+    # Wildcard "*" is intentionally never used, even in development,
+    # so this config is safe to promote to production as-is.
+    BACKEND_CORS_ORIGINS: str = ""
+
+    @property
+    def cors_origins(self) -> List[str]:
+        return [origin.strip() for origin in self.BACKEND_CORS_ORIGINS.split(",") if origin.strip()]
+
+    # --- Logging ---
+    LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+
+    # --- Execution Engine (BrowserService) ---
+    EXECUTION_HEADLESS: bool = False
+    EXECUTION_TIMEOUT_SECONDS: float = 20.0
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """
+    Returns a cached Settings instance.
+
+    Using lru_cache means the environment is only read/parsed once per
+    process, while still allowing tests to override via
+    `get_settings.cache_clear()` + monkeypatched env vars.
+    """
+    return Settings()
