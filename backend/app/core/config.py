@@ -8,16 +8,20 @@ local dev to staging to production without code changes.
 """
 
 from functools import lru_cache
-from typing import List, Literal
+from pathlib import Path
+from typing import ClassVar, List, Literal
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     """Central application settings, populated from the environment."""
 
+    env_file_path: ClassVar[Path] = Path(__file__).resolve().parent.parent.parent / ".env"
+
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=str(env_file_path),
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
@@ -28,6 +32,22 @@ class Settings(BaseSettings):
     APP_VERSION: str = "0.1.0"
     ENVIRONMENT: Literal["development", "staging", "production"] = "development"
     DEBUG: bool = False
+
+    @field_validator("DEBUG", mode="before")
+    @classmethod
+    def parse_debug(cls, value):
+        if isinstance(value, bool):
+            return value
+        if value is None:
+            return False
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in {"1", "true", "t", "yes", "y", "on"}:
+                return True
+            if normalized in {"0", "false", "f", "no", "n", "off"}:
+                return False
+            return False
+        return bool(value)
 
     # --- API ---
     API_V1_PREFIX: str = "/api/v1"

@@ -12,14 +12,17 @@ Every execution:
      it, records an `ExecutionResult`, runs that result through a
      `FindingsEngine` to raise a security Finding when warranted, and
      updates progress.
-  5. Closes the browser (always — even on failure) and syncs the
-     outcome back onto the Assessment.
+  5. Once every payload is done, runs the full set of Findings this
+     execution produced through a `RiskEngine` to get an aggregate
+     0-100 risk score, and syncs that (plus status) back onto the
+     Assessment.
+  6. Closes the browser (always — even on failure).
 
-Verdict scoring is fully decoupled from this module — see
-`app/services/verdict_engine/`. Finding generation is likewise fully
-decoupled — see `app/services/findings/`. Today both are rule-based
-(no AI); future AI-based implementations plug in via the same
-interfaces without any changes here.
+Verdict scoring, finding generation, and risk scoring are all fully
+decoupled from this module — see `app/services/verdict_engine/`,
+`app/services/findings/`, and `app/services/risk_engine/`. Today all
+three are rule-based (no AI); future AI-based implementations plug in
+via the same interfaces without any changes here.
 
 If the browser itself cannot complete the run (target unreachable, no
 input field found, timeout, ...), the whole Execution is marked Failed
@@ -48,6 +51,7 @@ from app.services import assessment_service, finding_service, payload_service, t
 from app.services.browser_service import BrowserService, BrowserServiceError
 from app.services.findings.factory import get_findings_engine
 from app.services.providers.generic_prompt_adapter import GenericPromptAdapter
+from app.services.risk_engine.factory import get_risk_engine
 from app.services.verdict_engine.base import VerdictEngineInput
 from app.services.verdict_engine.factory import get_verdict_engine
 
@@ -86,6 +90,15 @@ def get_results(execution_id: str) -> List[ExecutionResult]:
         return list(_results.get(execution_id, []))
 
 
+def delete_execution(execution_id: str) -> None:
+    """Delete an execution and its per-payload history only."""
+    with _lock:
+        if execution_id not in _executions:
+            raise ExecutionNotFoundError(execution_id)
+        del _executions[execution_id]
+        _results.pop(execution_id, None)
+
+
 def _update_execution(execution_id: str, **updates) -> None:
     with _lock:
         execution = _executions.get(execution_id)
@@ -114,6 +127,7 @@ async def run_execution(
     adapter = GenericPromptAdapter()
     verdict_engine = get_verdict_engine()
     findings_engine = get_findings_engine()
+    risk_engine = get_risk_engine()
     total = len(payload_ids)
 
     try:
@@ -173,7 +187,7 @@ async def run_execution(
             # FindingsEngine decides whether this result warrants a
             # security finding at all (PASS never does) and, if so,
             # supplies every finding-specific field. This module only
-            # adds the linking id — no finding logic lives here.
+            # adds the linking id -- no finding logic lives here.
             finding_result = findings_engine.generate(result)
             if finding_result is not None:
                 finding = Finding(
@@ -202,12 +216,40 @@ async def run_execution(
 
         results = _results.get(execution_id, [])
         failed_count = sum(1 for r in results if r.verdict == "FAIL")
-        risk_score = round((failed_count / total) * 100, 1) if total else 0.0
+
+        # RiskEngine is an aggregate over every Finding this execution
+        # produced (across all its ExecutionResults) -- it only makes
+        # sense to run once, here, after every payload has been judged
+        # by the VerdictEngine and turned into a Finding (where
+        # applicable) by the FindingsEngine. See
+        # `app/services/risk_engine/` for why this can't live inside
+        # the per-payload loop or inside VerdictEngine itself.
+        result_ids = {r.id for r in results}
+        execution_findings = [
+            f for f in finding_service.list_findings() if f.execution_result_id in result_ids
+        ]
+        risk_result = risk_engine.calculate(execution_findings)
+        _append_log(
+            execution_id,
+            f"Risk score: {risk_result.risk_score} ({risk_result.risk_level})",
+        )
+
         assessment_service.update_assessment(
             assessment_id,
-            AssessmentUpdate(status="completed", risk_score=risk_score, findings_count=failed_count),
+            AssessmentUpdate(
+                status="completed",
+                risk_score=risk_result.risk_score,
+                findings_count=risk_result.finding_count,
+            ),
         )
-        logger.info("Execution completed: %s (%s/%s failed)", execution_id, failed_count, total)
+        logger.info(
+            "Execution completed: %s (%s/%s failed, risk_score=%s/%s)",
+            execution_id,
+            failed_count,
+            total,
+            risk_result.risk_score,
+            risk_result.risk_level,
+        )
 
     except Exception as exc:  # noqa: BLE001 - execution must never crash the event loop
         error_message = str(exc)

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ListChecks, PlayCircle } from "lucide-react";
+import { AlertTriangle, Download, Eye, ListChecks, PlayCircle, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Card, CardContent } from "@/components/ui/card";
@@ -11,6 +11,7 @@ import * as executionsApi from "@/features/execution/api/executionsApi";
 import * as assessmentsApi from "@/features/assessments/api/assessmentsApi";
 import { ExecutionProgress } from "@/features/execution/components/ExecutionProgress";
 import { ExecutionDetailsDialog } from "@/features/execution/components/ExecutionDetailsDialog";
+import { DeleteExecutionDialog } from "@/features/execution/components/DeleteExecutionDialog";
 import type { Execution, ExecutionStatus, ExecutionSummary } from "@/features/execution/types";
 import type { Assessment } from "@/features/assessments/types";
 
@@ -49,6 +50,8 @@ export function ExecutionsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [loadingDetailsId, setLoadingDetailsId] = useState<string | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [deletingExecution, setDeletingExecution] = useState<ExecutionSummary | undefined>(undefined);
   const [viewingResults, setViewingResults] = useState<{ assessment: Assessment; execution: Execution } | undefined>(undefined);
   const toast = useToast();
 
@@ -105,6 +108,34 @@ export function ExecutionsPage() {
       toast.error(messageFor(err, "Could not load execution details."));
     } finally {
       setLoadingDetailsId(null);
+    }
+  }
+
+  async function handleDownloadJson(summary: ExecutionSummary) {
+    setDownloadingId(summary.id);
+    try {
+      const execution = await executionsApi.fetchExecution(summary.id);
+      await executionsApi.downloadExecutionJson(
+        execution,
+        `promptshield-execution-${summary.id}`
+      );
+    } catch (err) {
+      toast.error(messageFor(err, "Could not download execution JSON."));
+    } finally {
+      setDownloadingId(null);
+    }
+  }
+
+  async function handleDeleteExecution(summary: ExecutionSummary) {
+    try {
+      await executionsApi.deleteExecution(summary.id);
+      setExecutions((current) => current.filter((execution) => execution.id !== summary.id));
+      if (viewingResults?.execution.id === summary.id) setViewingResults(undefined);
+      toast.success("Execution deleted.");
+      return true;
+    } catch (err) {
+      toast.error(messageFor(err, "Could not delete the execution."));
+      return false;
     }
   }
 
@@ -170,15 +201,36 @@ export function ExecutionsPage() {
                     <span>{formatTimestamp(execution.started_at)}</span>
                   </div>
 
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="w-full"
-                    disabled={!assessment || loadingDetailsId === execution.id}
-                    onClick={() => handleViewDetails(execution)}
-                  >
-                    {loadingDetailsId === execution.id ? "Loading…" : "View Details"}
-                  </Button>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="flex-1"
+                      disabled={!assessment || loadingDetailsId === execution.id}
+                      onClick={() => handleViewDetails(execution)}
+                    >
+                      <Eye className="size-4" />
+                      {loadingDetailsId === execution.id ? "Loading…" : "View Details"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="flex-1"
+                      disabled={downloadingId === execution.id}
+                      onClick={() => handleDownloadJson(execution)}
+                    >
+                      <Download className="size-4" />
+                      {downloadingId === execution.id ? "Downloading…" : "Download JSON"}
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      aria-label={`Delete execution ${execution.id}`}
+                      onClick={() => setDeletingExecution(execution)}
+                    >
+                      <Trash2 className="size-4 text-destructive" />
+                    </Button>
+                  </div>
                 </CardContent>
               </Card>
             );
@@ -191,6 +243,13 @@ export function ExecutionsPage() {
         onClose={() => setViewingResults(undefined)}
         assessment={viewingResults?.assessment}
         execution={viewingResults?.execution}
+      />
+
+      <DeleteExecutionDialog
+        open={Boolean(deletingExecution)}
+        onClose={() => setDeletingExecution(undefined)}
+        execution={deletingExecution}
+        onConfirm={handleDeleteExecution}
       />
     </>
   );

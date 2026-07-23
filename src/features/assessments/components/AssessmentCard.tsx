@@ -1,5 +1,14 @@
 import { motion } from "framer-motion";
-import { Pencil, Trash2, Crosshair, Layers, Gauge, ShieldAlert } from "lucide-react";
+import {
+  Pencil,
+  Trash2,
+  Crosshair,
+  Layers,
+  Gauge,
+  ShieldAlert,
+  Eye,
+  Download,
+} from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,6 +24,9 @@ interface AssessmentCardProps {
   onDelete: (assessment: Assessment) => void;
   onRunSettled: () => void;
   onViewResults: (assessment: Assessment, execution: Execution) => void;
+  onViewReport: (assessment: Assessment) => void;
+  onDownloadReport: (assessment: Assessment) => void;
+  reportActionAssessmentId: string | null;
 }
 
 const STATUS_BADGE_VARIANT: Record<AssessmentStatus, NonNullable<BadgeProps["variant"]>> = {
@@ -39,6 +51,9 @@ export function AssessmentCard({
   onDelete,
   onRunSettled,
   onViewResults,
+  onViewReport,
+  onDownloadReport,
+  reportActionAssessmentId,
 }: AssessmentCardProps) {
   return (
     <motion.div
@@ -99,6 +114,29 @@ export function AssessmentCard({
               onSettled={onRunSettled}
               onViewResults={onViewResults}
             />
+
+            {assessment.status === "completed" ? (
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => onViewReport(assessment)}
+                  disabled={reportActionAssessmentId !== null}
+                >
+                  <Eye className="mr-1.5 size-4" />
+                  {reportActionAssessmentId === assessment.id ? "Preparing…" : "View Report"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => onDownloadReport(assessment)}
+                  disabled={reportActionAssessmentId !== null}
+                >
+                  <Download className="mr-1.5 size-4" />
+                  Download PDF
+                </Button>
+              </div>
+            ) : null}
 
             <div className="flex items-center justify-between">
               <span className="text-xs text-muted-foreground">

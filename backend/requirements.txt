@@ -2,9 +2,12 @@ fastapi==0.115.5
 uvicorn[standard]==0.32.1
 pydantic==2.9.2
 pydantic-settings==2.6.1
-
+email-validator==2.0.0
 # browser automation
 playwright==1.48.0
+
+# report generation (PDF export)
+reportlab==4.2.5
 
 # testing
 pytest==8.3.3

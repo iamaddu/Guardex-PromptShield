@@ -9,7 +9,6 @@ Data lives in memory only for now — see `app/services/payload_service.py`.
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, status
-
 from app.core.logging import get_logger
 from app.schemas.payload import (
     PayloadCreate,

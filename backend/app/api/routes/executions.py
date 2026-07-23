@@ -9,7 +9,6 @@ exposes its progress/results. No real Playwright/LLM wiring yet — see
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, status
-
 from app.core.logging import get_logger
 from app.schemas.execution import (
     ExecutionDetailRead,
@@ -48,6 +47,19 @@ def get_execution(execution_id: str) -> ExecutionDetailRead:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     results = execution_service.get_results(execution_id)
     return ExecutionDetailRead(**execution.model_dump(), results=results)
+
+
+@router.delete(
+    "/{execution_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
+    summary="Delete an execution and its history",
+)
+def delete_execution(execution_id: str) -> None:
+    try:
+        execution_service.delete_execution(execution_id)
+    except ExecutionNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
 @router.post(

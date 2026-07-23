@@ -61,14 +61,25 @@ export interface ApiRequestOptions extends Omit<RequestInit, "body"> {
 export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
   const { body, headers, ...rest } = options;
 
+  const resolvedHeaders = new Headers({
+    "Content-Type": "application/json",
+  });
+
+  if (headers) {
+    if (headers instanceof Headers) {
+      headers.forEach((value, key) => resolvedHeaders.set(key, value));
+    } else if (Array.isArray(headers)) {
+      headers.forEach(([key, value]) => resolvedHeaders.set(key, value));
+    } else {
+      Object.entries(headers).forEach(([key, value]) => resolvedHeaders.set(key, String(value)));
+    }
+  }
+
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
       ...rest,
-      headers: {
-        "Content-Type": "application/json",
-        ...headers,
-      },
+      headers: resolvedHeaders,
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {
@@ -81,6 +92,7 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
   if (response.status === 204) {
     return undefined as T;
   }
+
 
   const text = await response.text();
   const data = text ? (JSON.parse(text) as ApiErrorBody & T) : undefined;

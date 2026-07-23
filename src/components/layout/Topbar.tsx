@@ -13,6 +13,7 @@ export interface TopbarProps {
 }
 
 export function Topbar({ onMenuClick }: TopbarProps) {
+
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-border bg-background/80 px-4 backdrop-blur-md sm:px-6">
       <Button
@@ -45,6 +46,7 @@ export function Topbar({ onMenuClick }: TopbarProps) {
             <TooltipContent>Notifications</TooltipContent>
           </Tooltip>
         </TooltipProvider>
+
 
         <div className="ml-1 flex items-center gap-2.5 rounded-md border border-border bg-surface px-2.5 py-1.5">
           <div className="flex size-7 items-center justify-center rounded-full bg-primary/15 text-xs font-semibold text-primary">

@@ -12,3 +12,7 @@ build/
 .idea/
 coverage/
 .pytest_cache/
+
+# Add these
+*.zip
+*.tsbuildinfo

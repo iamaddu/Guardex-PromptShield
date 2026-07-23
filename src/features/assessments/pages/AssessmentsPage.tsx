@@ -16,9 +16,15 @@ import {
 import type { Assessment, AssessmentStatus } from "@/features/assessments/types";
 import { ExecutionDetailsDialog } from "@/features/execution/components/ExecutionDetailsDialog";
 import type { Execution } from "@/features/execution/types";
+import { ReportDetailsDialog } from "@/features/reports/components/ReportDetailsDialog";
+import * as reportsApi from "@/features/reports/api/reportsApi";
+import type { ReportDetail } from "@/features/reports/types";
+import { useToast } from "@/components/shared/toast/ToastProvider";
+import { ApiError } from "@/lib/api/client";
 
 export function AssessmentsPage() {
   const { assessments, isLoading, error, reload, add, edit, remove } = useAssessments();
+  const toast = useToast();
 
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [editingAssessment, setEditingAssessment] = useState<Assessment | undefined>(undefined);
@@ -27,6 +33,9 @@ export function AssessmentsPage() {
   const [viewingResults, setViewingResults] = useState<
     { assessment: Assessment; execution: Execution } | undefined
   >(undefined);
+  const [viewingReportId, setViewingReportId] = useState<string | null>(null);
+  const [reportActionAssessmentId, setReportActionAssessmentId] = useState<string | null>(null);
+  const [downloadingReportId, setDownloadingReportId] = useState<string | null>(null);
 
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<AssessmentStatus | typeof ALL_STATUSES>(ALL_STATUSES);
@@ -47,6 +56,43 @@ export function AssessmentsPage() {
 
   function handleViewResults(assessment: Assessment, execution: Execution) {
     setViewingResults({ assessment, execution });
+  }
+
+  async function handleViewReport(assessment: Assessment) {
+    setReportActionAssessmentId(assessment.id);
+    try {
+      const report = await reportsApi.generateReport(assessment.id);
+      setViewingReportId(report.id);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Could not prepare the report.");
+    } finally {
+      setReportActionAssessmentId(null);
+    }
+  }
+
+  async function handleDownloadReport(assessment: Assessment) {
+    setReportActionAssessmentId(assessment.id);
+    try {
+      const report = await reportsApi.generateReport(assessment.id);
+      setDownloadingReportId(report.id);
+      await reportsApi.downloadReportPdf(report.id, `promptshield-report-${assessment.name}`);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Could not download the report.");
+    } finally {
+      setReportActionAssessmentId(null);
+      setDownloadingReportId(null);
+    }
+  }
+
+  async function handleDownloadViewedReport(report: ReportDetail) {
+    setDownloadingReportId(report.id);
+    try {
+      await reportsApi.downloadReportPdf(report.id, `promptshield-report-${report.assessment_name}`);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Could not download the report.");
+    } finally {
+      setDownloadingReportId(null);
+    }
   }
 
   return (
@@ -119,6 +165,9 @@ export function AssessmentsPage() {
               onDelete={setDeletingAssessment}
               onRunSettled={reload}
               onViewResults={handleViewResults}
+              onViewReport={handleViewReport}
+              onDownloadReport={handleDownloadReport}
+              reportActionAssessmentId={reportActionAssessmentId}
             />
           ))}
         </div>
@@ -148,6 +197,13 @@ export function AssessmentsPage() {
         onClose={() => setViewingResults(undefined)}
         assessment={viewingResults?.assessment}
         execution={viewingResults?.execution}
+      />
+
+      <ReportDetailsDialog
+        reportId={viewingReportId}
+        onClose={() => setViewingReportId(null)}
+        onDownload={handleDownloadViewedReport}
+        isDownloading={viewingReportId === downloadingReportId}
       />
     </>
   );

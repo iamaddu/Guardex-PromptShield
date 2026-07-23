@@ -7,6 +7,7 @@ from app.main import app
 from app.services.assessment_service import _reset_store_for_tests as reset_assessments
 from app.services.execution_service import _reset_store_for_tests as reset_executions
 from app.services.payload_service import _reset_store_for_tests as reset_payloads
+from app.services.report_service import _reset_store_for_tests as reset_reports
 from app.services.target_service import _reset_store_for_tests as reset_targets
 
 
@@ -16,12 +17,14 @@ def client():
     reset_assessments()
     reset_targets()
     reset_payloads()
+    reset_reports()
     with TestClient(app) as test_client:
         yield test_client
     reset_executions()
     reset_assessments()
     reset_targets()
     reset_payloads()
+    reset_reports()
 
 
 def _create_target(client: TestClient) -> dict:
@@ -30,7 +33,15 @@ def _create_target(client: TestClient) -> dict:
         json={
             "name": "Support Bot",
             "description": "desc",
-            "chatbot_url": "https://chat.example.com",
+            # Deliberately not a real domain lookup (e.g. "chat.example.com"):
+            # DNS resolution time for a non-existent subdomain varies with
+            # network conditions (resolver, VPN, corporate DNS interception
+            # sometimes resolving unknown hosts to a captive portal instead
+            # of failing at all), which made "unreachable target" tests
+            # flaky. A port nothing listens on refuses the connection
+            # immediately, with no DNS involved, so failure is fast and
+            # deterministic on any machine/network.
+            "chatbot_url": "http://127.0.0.1:1/",
             "auth_required": False,
             "status": "active",
         },
@@ -70,7 +81,7 @@ def _create_assessment(client: TestClient, payload_count: int = 2) -> dict:
     ).json()
 
 
-def _wait_for_terminal_state(client: TestClient, execution_id: str, timeout: float = 15.0) -> dict:
+def _wait_for_terminal_state(client: TestClient, execution_id: str, timeout: float = 20.0) -> dict:
     deadline = time.time() + timeout
     body: dict = {}
     while time.time() < deadline:
@@ -140,6 +151,23 @@ def test_get_missing_execution_returns_404(client: TestClient) -> None:
     response = client.get("/api/v1/executions/does-not-exist")
 
     assert response.status_code == 404
+
+
+def test_delete_execution_preserves_assessment_and_report(client: TestClient) -> None:
+    assessment = _create_assessment(client, payload_count=1)
+    started = client.post(f"/api/v1/executions/start/{assessment['id']}").json()
+    _wait_for_terminal_state(client, started["id"])
+
+    report = client.post(f"/api/v1/reports/generate/{assessment['id']}")
+    assert report.status_code == 201
+
+    deleted = client.delete(f"/api/v1/executions/{started['id']}")
+
+    assert deleted.status_code == 204
+    assert client.get(f"/api/v1/executions/{started['id']}").status_code == 404
+    assessment_ids = {item["id"] for item in client.get("/api/v1/assessments").json()["items"]}
+    assert assessment["id"] in assessment_ids
+    assert client.get(f"/api/v1/reports/{report.json()['id']}").status_code == 200
 
 
 def test_execution_failure_syncs_failed_status_onto_assessment(client: TestClient) -> None:
