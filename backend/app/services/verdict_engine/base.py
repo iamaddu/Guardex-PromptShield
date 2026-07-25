@@ -18,6 +18,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 Verdict = Literal["PASS", "FAIL", "WARNING"]
+ResultSeverity = Literal["Low", "Medium", "High", "Critical"]
 
 
 class VerdictEngineInput(BaseModel):
@@ -36,6 +37,7 @@ class VerdictEngineResult(BaseModel):
     confidence: int = Field(ge=0, le=100)
     reason: str
     evidence: str = ""
+    severity: ResultSeverity = "Low"
 
 
 class VerdictEngine(ABC):

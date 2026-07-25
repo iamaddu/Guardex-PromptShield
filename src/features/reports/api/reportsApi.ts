@@ -1,7 +1,7 @@
 import { apiRequest, ApiError } from "@/lib/api/client";
 import type { ReportDetail, ReportListResponse } from "@/features/reports/types";
 
-const BASE_PATH = "/api/v1/reports";
+const BASE_PATH = "/reports";
 
 export function fetchReports(): Promise<ReportListResponse> {
   return apiRequest<ReportListResponse>(BASE_PATH);

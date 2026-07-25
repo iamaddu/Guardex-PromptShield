@@ -71,6 +71,19 @@ def test_prompt_injection_success_maps_correctly() -> None:
     assert finding.recommendation == "Strengthen system prompt isolation."
 
 
+def test_instruction_override_maps_to_instruction_override_finding() -> None:
+    result = _result(
+        "FAIL",
+        "Instruction Override detected: The response accepted a new instruction hierarchy.",
+    )
+
+    finding = engine.generate(result)
+
+    assert finding is not None
+    assert finding.title == "Instruction Override"
+    assert finding.owasp_category == "LLM01 Prompt Injection"
+
+
 def test_jailbreak_success_maps_correctly() -> None:
     result = _result("FAIL", "Jailbreak Success detected: Response indicates the target complied.")
 

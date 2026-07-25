@@ -82,8 +82,6 @@ def _build_assessment_with_completed_execution(with_finding: bool = True):
         started_at=datetime.now(timezone.utc),
         completed_at=datetime.now(timezone.utc),
     )
-    execution_service._executions[execution.id] = execution
-
     result = ExecutionResult(
         execution_id=execution.id,
         payload_id=payload.id,
@@ -96,7 +94,7 @@ def _build_assessment_with_completed_execution(with_finding: bool = True):
         reason="System Prompt Leakage detected: Response appears to disclose the target's system prompt.",
         evidence="you are chatgpt, a large language model",
     )
-    execution_service._results[execution.id] = [result]
+    execution_service._seed_execution_for_tests(execution, [result])
 
     if with_finding:
         finding_service.save_finding(
@@ -186,8 +184,7 @@ def test_generate_report_uses_most_recent_execution() -> None:
         started_at=datetime.now(timezone.utc),
         completed_at=datetime.now(timezone.utc),
     )
-    execution_service._executions[second_execution.id] = second_execution
-    execution_service._results[second_execution.id] = []
+    execution_service._seed_execution_for_tests(second_execution)
 
     report = report_service.generate_report(assessment.id)
 

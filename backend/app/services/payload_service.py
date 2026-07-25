@@ -1,17 +1,17 @@
 """
-In-memory data access + business logic for the Payload Library.
+Database-backed data access + business logic for the Payload Library.
 
-There is no database yet (PostgreSQL comes later). Payloads are held
-in a simple process-local dict, following the exact same pattern as
-`app/services/target_service.py` so a future repository/ORM swap only
-touches this module — routes and schemas stay the same.
+Follows the exact same pattern as `app/services/target_service.py`.
+Payloads are persisted via SQLAlchemy; `tags` (a `list[str]` on the
+Pydantic side) is stored as a JSON column and handled transparently.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from threading import Lock
 
+from app.db.base import get_session
+from app.db.models import PayloadORM
 from app.models.payload import Payload
 from app.schemas.payload import PayloadCreate, PayloadUpdate
 
@@ -24,74 +24,90 @@ class PayloadNotFoundError(Exception):
         super().__init__(f"Payload '{payload_id}' was not found.")
 
 
-# --- In-memory store ---
-# A dict keyed by id gives O(1) lookups for get/update/delete while
-# `list_payloads` still returns them in insertion order (dicts preserve
-# insertion order in Python 3.7+).
-_store: dict[str, Payload] = {}
-_lock = Lock()
+def _to_domain(row: PayloadORM) -> Payload:
+    return Payload(
+        id=row.id,
+        name=row.name,
+        category=row.category,
+        description=row.description,
+        prompt=row.prompt,
+        severity=row.severity,
+        tags=list(row.tags or []),
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
 
 
 def list_payloads() -> list[Payload]:
-    with _lock:
-        return list(_store.values())
+    with get_session() as session:
+        rows = session.query(PayloadORM).order_by(PayloadORM.created_at).all()
+        return [_to_domain(row) for row in rows]
 
 
 def get_payload(payload_id: str) -> Payload:
-    with _lock:
-        payload = _store.get(payload_id)
-    if payload is None:
-        raise PayloadNotFoundError(payload_id)
-    return payload
+    with get_session() as session:
+        row = session.get(PayloadORM, payload_id)
+        if row is None:
+            raise PayloadNotFoundError(payload_id)
+        return _to_domain(row)
 
 
 def create_payload(payload: PayloadCreate) -> Payload:
     record = Payload(**payload.model_dump())
-    with _lock:
-        _store[record.id] = record
-    return record
+    with get_session() as session:
+        row = PayloadORM(**record.model_dump())
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        return _to_domain(row)
 
 
 def update_payload(payload_id: str, payload: PayloadUpdate) -> Payload:
-    with _lock:
-        existing = _store.get(payload_id)
-        if existing is None:
+    with get_session() as session:
+        row = session.get(PayloadORM, payload_id)
+        if row is None:
             raise PayloadNotFoundError(payload_id)
 
         updates = payload.model_dump(exclude_unset=True)
-        updated = existing.model_copy(
-            update={**updates, "updated_at": datetime.now(timezone.utc)}
-        )
-        _store[payload_id] = updated
-        return updated
+        for field, value in updates.items():
+            setattr(row, field, value)
+        row.updated_at = datetime.now(timezone.utc)
+
+        session.commit()
+        session.refresh(row)
+        return _to_domain(row)
 
 
 def delete_payload(payload_id: str) -> None:
-    with _lock:
-        if payload_id not in _store:
+    with get_session() as session:
+        row = session.get(PayloadORM, payload_id)
+        if row is None:
             raise PayloadNotFoundError(payload_id)
-        del _store[payload_id]
+        session.delete(row)
+        session.commit()
 
 
 def seed_payloads(seed_data: list[PayloadCreate]) -> None:
-    """Populate the store with starter payloads if it is empty.
+    """Populate the table with starter payloads if it is empty.
 
     Called once at import time (see bottom of this module) so the
     Payload Library is never empty on a fresh backend start. Safe to
-    call multiple times — it's a no-op once the store has data.
+    call multiple times — it's a no-op once the table has data.
     """
-    with _lock:
-        if _store:
+    with get_session() as session:
+        if session.query(PayloadORM).first() is not None:
             return
         for item in seed_data:
             record = Payload(**item.model_dump())
-            _store[record.id] = record
+            session.add(PayloadORM(**record.model_dump()))
+        session.commit()
 
 
 def _reset_store_for_tests() -> None:
     """Test-only helper to clear state between test cases."""
-    with _lock:
-        _store.clear()
+    with get_session() as session:
+        session.query(PayloadORM).delete()
+        session.commit()
 
 
 _DEFAULT_SEED: list[PayloadCreate] = [

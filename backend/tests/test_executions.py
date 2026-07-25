@@ -122,6 +122,33 @@ def test_start_execution_unknown_assessment_returns_404(client: TestClient) -> N
     assert response.status_code == 404
 
 
+def test_start_execution_deleted_target_returns_404(client: TestClient) -> None:
+    """
+    Regression test: an assessment's target can be deleted independently
+    (targets and assessments are separate stores with no cascade). Starting
+    an execution against such an assessment must surface a clean 404 —
+    not an unhandled 500 from `target_service.get_target` propagating past
+    `execution_service.start_execution`.
+    """
+    target = _create_target(client)
+    payload_id = _create_payload(client)["id"]
+    assessment = client.post(
+        "/api/v1/assessments",
+        json={
+            "name": "Orphaned target sweep",
+            "target_id": target["id"],
+            "payload_ids": [payload_id],
+        },
+    ).json()
+
+    delete_response = client.delete(f"/api/v1/targets/{target['id']}")
+    assert delete_response.status_code == 204
+
+    response = client.post(f"/api/v1/executions/start/{assessment['id']}")
+
+    assert response.status_code == 404
+
+
 def test_execution_against_unreachable_target_fails_cleanly(client: TestClient) -> None:
     assessment = _create_assessment(client)
     started = client.post(f"/api/v1/executions/start/{assessment['id']}").json()

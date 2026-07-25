@@ -1,9 +1,10 @@
 """
 Execution Engine endpoints.
 
-Kicks off a (currently simulated) run of a Security Assessment and
-exposes its progress/results. No real Playwright/LLM wiring yet — see
-`app/services/execution_service.py`.
+Kicks off a real, Playwright-driven browser run of a Security
+Assessment and exposes its progress/results. See
+`app/services/execution_service.py` for the pipeline (BrowserService ->
+GenericPromptAdapter -> VerdictEngine -> FindingsEngine -> RiskEngine).
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from app.schemas.execution import (
 from app.services import execution_service
 from app.services.assessment_service import AssessmentNotFoundError
 from app.services.execution_service import ExecutionNotFoundError
+from app.services.target_service import TargetNotFoundError
 
 logger = get_logger(__name__)
 
@@ -68,15 +70,17 @@ def delete_execution(execution_id: str) -> None:
     status_code=status.HTTP_201_CREATED,
     summary="Start a new execution for an assessment",
     description=(
-        "Verifies the assessment exists, creates a Running execution, and "
-        "kicks off the (simulated) per-payload run in the background. "
-        "Poll GET /api/v1/executions/{id} to observe progress."
+        "Verifies the assessment (and its target) exist, creates a Running "
+        "execution, and kicks off the real, Playwright-driven per-payload run "
+        "in the background. Poll GET /api/v1/executions/{id} to observe progress."
     ),
 )
 async def start_execution(assessment_id: str) -> ExecutionRead:
     try:
         execution = await execution_service.start_execution(assessment_id)
     except AssessmentNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except TargetNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     logger.info("Execution start requested for assessment: %s", assessment_id)
     return execution

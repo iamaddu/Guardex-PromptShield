@@ -68,6 +68,18 @@ class Settings(BaseSettings):
     # --- Logging ---
     LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 
+    # --- Database ---
+    # SQLite by default -- zero external setup. Point this at PostgreSQL
+    # in staging/production without changing any code, e.g.:
+    #   postgresql+psycopg2://user:password@host:5432/promptshield
+    # Every service talks to the database exclusively through
+    # SQLAlchemy's Session (see `app/db/base.py`), so the swap is a
+    # one-line env var change.
+    DATABASE_URL: str = "sqlite:///./promptshield.db"
+# --- Auth ---
+    JWT_SECRET_KEY: str = "change-this-secret-in-your-.env-file"
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 hours
     # --- Execution Engine (BrowserService) ---
     EXECUTION_HEADLESS: bool = False
     EXECUTION_TIMEOUT_SECONDS: float = 20.0

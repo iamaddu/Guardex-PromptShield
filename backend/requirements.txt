@@ -2,12 +2,25 @@ fastapi==0.115.5
 uvicorn[standard]==0.32.1
 pydantic==2.9.2
 pydantic-settings==2.6.1
-email-validator==2.0.0
+
+# database
+sqlalchemy==2.0.36
+
+# PostgreSQL driver
+psycopg2-binary==2.9.10
+
 # browser automation
 playwright==1.48.0
 
-# report generation (PDF export)
+# Hybrid Verdict Engine
+sentence-transformers==3.3.1
+
+# report generation
 reportlab==4.2.5
+
+# Authentication
+passlib[bcrypt]==1.7.4
+python-jose[cryptography]==3.3.0
 
 # testing
 pytest==8.3.3

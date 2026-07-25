@@ -9,6 +9,7 @@ from app.services.assessment_service import _reset_store_for_tests as reset_asse
 from app.services.execution_service import _reset_store_for_tests as reset_executions
 from app.services.payload_service import _reset_store_for_tests as reset_payloads
 from app.services.target_service import _reset_store_for_tests as reset_targets
+from app.services.verdict_engine.rule_based_verdict_engine import RuleBasedVerdictEngine
 
 
 class FakeBrowserService:
@@ -44,6 +45,13 @@ def client(monkeypatch: pytest.MonkeyPatch):
     FakeBrowserService.calls = []
     monkeypatch.setattr(execution_service, "BrowserService", FakeBrowserService)
     monkeypatch.setattr(execution_service, "GenericPromptAdapter", FakeGenericPromptAdapter)
+    # This test exercises the execution PIPELINE (browser lifecycle, logs,
+    # progress, status syncing) -- not verdict semantics -- so it pins the
+    # plain rule engine rather than HybridVerdictEngine. Otherwise the
+    # simulated "no rule match" responses below would fall into the
+    # borderline zone and trigger a real MiniLM model load/download,
+    # which has no place in a fast, offline pipeline test.
+    monkeypatch.setattr(execution_service, "get_verdict_engine", lambda: RuleBasedVerdictEngine())
 
     reset_executions()
     reset_assessments()

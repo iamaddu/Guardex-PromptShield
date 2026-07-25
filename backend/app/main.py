@@ -5,13 +5,12 @@ Run locally with:
     uvicorn app.main:app --reload
 
 This module only wires things together (settings, logging, CORS,
-routers, exception handlers). Actual behavior lives in `app/api`,
-`app/services`, and `app/schemas`.
+database init, routers, exception handlers). Actual behavior lives in
+`app/api`, `app/services`, and `app/schemas`.
 """
 
 import asyncio
 import sys
-from pathlib import Path
 
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
@@ -23,6 +22,7 @@ from app.api.routes.api_v1 import api_router
 from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
+from app.db.base import init_db
 from app.schemas.common import RootResponse
 
 settings = get_settings()
@@ -37,6 +37,15 @@ def create_app() -> FastAPI:
         description="LLM Security Testing Framework — API foundation.",
     )
 
+    # --- Database ---
+    # Creates promptshield.db (or the configured PostgreSQL schema) and
+    # every table on first run. Safe to call on every startup -- it
+    # only creates what's missing. Also triggered as a side effect of
+    # importing `app.db.base` (see that module), so this call is
+    # redundant in practice but kept explicit here for clarity and so
+    # app startup doesn't silently depend on import order.
+    init_db()
+
     # --- CORS ---
     # Origins are read from the environment (BACKEND_CORS_ORIGINS).
     # No wildcard "*" is used, even in development, so this config is
@@ -49,7 +58,6 @@ def create_app() -> FastAPI:
             allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
             allow_headers=["*"],
         )
-        logger.info("CORS origins allowed: %s", settings.cors_origins)
     else:
         logger.warning(
             "BACKEND_CORS_ORIGINS is empty — no cross-origin requests will be allowed. "

@@ -6,7 +6,7 @@ import type {
   PayloadUpdateInput,
 } from "@/features/payload-library/types";
 
-const BASE_PATH = "/api/v1/payloads";
+const BASE_PATH = "/payloads";
 
 export function fetchPayloads(): Promise<PayloadListResponse> {
   return apiRequest<PayloadListResponse>(BASE_PATH);

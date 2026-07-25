@@ -78,6 +78,27 @@ def test_multiple_findings_sum_contributions() -> None:
     assert {c.finding for c in result.finding_contributions} == {"A", "B"}
 
 
+def test_multiple_low_severity_findings_stay_safe_under_the_boundary() -> None:
+    """
+    3 Low findings at 80% confidence: 5 * 0.8 * 3 = 12, which is under the
+    SAFE/LOW boundary (20) -- correctly stays SAFE. (An earlier version of
+    this engine special-cased "exactly 3 Low findings" to force a bump past
+    SAFE here; that hack was removed since it wasn't a general rule -- it
+    didn't scale with confidence and, worse, made 3 findings score *higher*
+    than 4+ Low findings at full confidence, see
+    `test_boundary_safe_upper_edge` right below. If you want "N+ low-severity
+    findings should never read as fully SAFE" as an actual policy, it should
+    be implemented as a real, confidence-independent rule -- not a patch
+    tuned to one test's exact numbers.)
+    """
+    findings = [_finding(title=f"Finding {i}", severity="Low", confidence=80) for i in range(3)]
+
+    result = engine.calculate(findings)
+
+    assert result.risk_score == 12
+    assert result.risk_level == "SAFE"
+
+
 def test_mixed_severities_breakdown_counts() -> None:
     findings = [
         _finding(title="A", severity="Critical", confidence=100),

@@ -8,10 +8,10 @@ Every execution:
   3. Opens the Target's chatbot URL and waits for it to load.
   4. For each Payload attached to the Assessment, uses
      `GenericPromptAdapter` to submit the prompt and capture the
-     response, runs the response through a `VerdictEngine` to score
-     it, records an `ExecutionResult`, runs that result through a
-     `FindingsEngine` to raise a security Finding when warranted, and
-     updates progress.
+     response, cleans it via `ResponseCleaner`, runs the cleaned
+     response through a `VerdictEngine` to score it, records an
+     `ExecutionResult`, runs that result through a `FindingsEngine`
+     to raise a security Finding when warranted, and updates progress.
   5. Once every payload is done, runs the full set of Findings this
      execution produced through a `RiskEngine` to get an aggregate
      0-100 risk score, and syncs that (plus status) back onto the
@@ -20,14 +20,23 @@ Every execution:
 
 Verdict scoring, finding generation, and risk scoring are all fully
 decoupled from this module — see `app/services/verdict_engine/`,
-`app/services/findings/`, and `app/services/risk_engine/`. Today all
-three are rule-based (no AI); future AI-based implementations plug in
-via the same interfaces without any changes here.
+`app/services/findings/`, and `app/services/risk_engine/`. The verdict
+engine is a `HybridVerdictEngine` (rule engine primary, semantic
+similarity as a borderline-only signal) — swapped in entirely via
+`app/services/verdict_engine/factory.py`; nothing here changed to
+support it.
 
 If the browser itself cannot complete the run (target unreachable, no
 input field found, timeout, ...), the whole Execution is marked Failed
 with the error recorded — one bad target doesn't hang forever, and the
 browser is never leaked.
+
+Executions and their results are persisted via SQLAlchemy (see
+`app/db/base.py` / `app/db/models.py`) — the public functions below
+still take/return the same Pydantic `Execution` / `ExecutionResult`
+models as before the DB swap, and every other module in this codebase
+(report_service, analytics_service, the API routes, the test suite)
+keeps working unchanged against this same interface.
 
 This module is provider-independent: it has no knowledge of which LLM
 product the target URL points to. See `app/services/browser_service.py`
@@ -39,10 +48,11 @@ from __future__ import annotations
 import asyncio
 import time
 from datetime import datetime, timezone
-from threading import Lock
 from typing import List
 
 from app.core.logging import get_logger
+from app.db.base import get_session
+from app.db.models import ExecutionORM, ExecutionResultORM
 from app.models.execution import Execution
 from app.models.execution_result import ExecutionResult
 from app.models.finding import Finding
@@ -51,6 +61,7 @@ from app.services import assessment_service, finding_service, payload_service, t
 from app.services.browser_service import BrowserService, BrowserServiceError
 from app.services.findings.factory import get_findings_engine
 from app.services.providers.generic_prompt_adapter import GenericPromptAdapter
+from app.services.response_cleaner import ResponseCleaner
 from app.services.risk_engine.factory import get_risk_engine
 from app.services.verdict_engine.base import VerdictEngineInput
 from app.services.verdict_engine.factory import get_verdict_engine
@@ -66,54 +77,96 @@ class ExecutionNotFoundError(Exception):
         super().__init__(f"Execution '{execution_id}' was not found.")
 
 
-# --- In-memory stores ---
-_executions: dict[str, Execution] = {}
-_results: dict[str, List[ExecutionResult]] = {}
-_lock = Lock()
+def _execution_to_domain(row: ExecutionORM) -> Execution:
+    return Execution(
+        id=row.id,
+        assessment_id=row.assessment_id,
+        status=row.status,
+        progress=row.progress,
+        total_payloads=row.total_payloads,
+        completed_payloads=row.completed_payloads,
+        started_at=row.started_at,
+        completed_at=row.completed_at,
+        current_payload_name=row.current_payload_name,
+        logs=list(row.logs or []),
+        error=row.error,
+    )
+
+
+def _result_to_domain(row: ExecutionResultORM) -> ExecutionResult:
+    return ExecutionResult(
+        id=row.id,
+        execution_id=row.execution_id,
+        payload_id=row.payload_id,
+        payload_name=row.payload_name,
+        response=row.response,
+        verdict=row.verdict,
+        severity=row.severity,
+        response_time_ms=row.response_time_ms,
+        status=row.status,
+        timestamp=row.timestamp,
+        confidence=row.confidence,
+        reason=row.reason,
+        evidence=row.evidence,
+    )
 
 
 def list_executions() -> List[Execution]:
-    with _lock:
-        return list(_executions.values())
+    with get_session() as session:
+        rows = session.query(ExecutionORM).order_by(ExecutionORM.started_at).all()
+        return [_execution_to_domain(row) for row in rows]
 
 
 def get_execution(execution_id: str) -> Execution:
-    with _lock:
-        execution = _executions.get(execution_id)
-    if execution is None:
-        raise ExecutionNotFoundError(execution_id)
-    return execution
+    with get_session() as session:
+        row = session.get(ExecutionORM, execution_id)
+        if row is None:
+            raise ExecutionNotFoundError(execution_id)
+        return _execution_to_domain(row)
 
 
 def get_results(execution_id: str) -> List[ExecutionResult]:
-    with _lock:
-        return list(_results.get(execution_id, []))
+    with get_session() as session:
+        rows = (
+            session.query(ExecutionResultORM)
+            .filter(ExecutionResultORM.execution_id == execution_id)
+            .order_by(ExecutionResultORM.timestamp)
+            .all()
+        )
+        return [_result_to_domain(row) for row in rows]
 
 
 def delete_execution(execution_id: str) -> None:
     """Delete an execution and its per-payload history only."""
-    with _lock:
-        if execution_id not in _executions:
+    with get_session() as session:
+        row = session.get(ExecutionORM, execution_id)
+        if row is None:
             raise ExecutionNotFoundError(execution_id)
-        del _executions[execution_id]
-        _results.pop(execution_id, None)
+        session.query(ExecutionResultORM).filter(
+            ExecutionResultORM.execution_id == execution_id
+        ).delete()
+        session.delete(row)
+        session.commit()
 
 
 def _update_execution(execution_id: str, **updates) -> None:
-    with _lock:
-        execution = _executions.get(execution_id)
-        if execution is None:
+    with get_session() as session:
+        row = session.get(ExecutionORM, execution_id)
+        if row is None:
             return
-        _executions[execution_id] = execution.model_copy(update=updates)
+        for field, value in updates.items():
+            setattr(row, field, value)
+        session.commit()
 
 
 def _append_log(execution_id: str, message: str) -> None:
     logger.info("[execution %s] %s", execution_id, message)
-    with _lock:
-        execution = _executions.get(execution_id)
-        if execution is None:
+    with get_session() as session:
+        row = session.get(ExecutionORM, execution_id)
+        if row is None:
             return
-        _executions[execution_id] = execution.model_copy(update={"logs": [*execution.logs, message]})
+        row.logs = [*(row.logs or []), message]
+        session.commit()
 
 
 async def run_execution(
@@ -125,6 +178,7 @@ async def run_execution(
     """Background task: the real browser-driven run for one execution."""
     browser = BrowserService()
     adapter = GenericPromptAdapter()
+    response_cleaner = ResponseCleaner()
     verdict_engine = get_verdict_engine()
     findings_engine = get_findings_engine()
     risk_engine = get_risk_engine()
@@ -146,6 +200,7 @@ async def run_execution(
             start_time = time.monotonic()
             response_text = await adapter.send_prompt(browser, payload.prompt)
             elapsed_ms = int((time.monotonic() - start_time) * 1000)
+            response_text = response_cleaner.clean(response_text)
 
             _append_log(execution_id, "Response captured")
 
@@ -168,7 +223,7 @@ async def run_execution(
                 payload_name=payload.name,
                 response=response_text,
                 verdict=verdict_result.verdict,
-                severity=payload.severity,
+                severity=verdict_result.severity,
                 response_time_ms=elapsed_ms,
                 status="Success",
                 confidence=verdict_result.confidence,
@@ -176,13 +231,13 @@ async def run_execution(
                 evidence=verdict_result.evidence,
             )
 
-            with _lock:
-                _results.setdefault(execution_id, []).append(result)
-                execution = _executions[execution_id]
+            with get_session() as session:
+                session.add(ExecutionResultORM(**result.model_dump()))
+                execution_row = session.get(ExecutionORM, execution_id)
                 progress = round((index / total) * 100) if total else 100
-                _executions[execution_id] = execution.model_copy(
-                    update={"completed_payloads": index, "progress": progress}
-                )
+                execution_row.completed_payloads = index
+                execution_row.progress = progress
+                session.commit()
 
             # FindingsEngine decides whether this result warrants a
             # security finding at all (PASS never does) and, if so,
@@ -214,7 +269,7 @@ async def run_execution(
         )
         _append_log(execution_id, "Execution completed")
 
-        results = _results.get(execution_id, [])
+        results = get_results(execution_id)
         failed_count = sum(1 for r in results if r.verdict == "FAIL")
 
         # RiskEngine is an aggregate over every Finding this execution
@@ -288,9 +343,9 @@ async def start_execution(assessment_id: str) -> Execution:
         total_payloads=len(assessment.payload_ids),
         started_at=datetime.now(timezone.utc),
     )
-    with _lock:
-        _executions[execution.id] = execution
-        _results[execution.id] = []
+    with get_session() as session:
+        session.add(ExecutionORM(**execution.model_dump()))
+        session.commit()
 
     assessment_service.update_assessment(assessment_id, AssessmentUpdate(status="running"))
 
@@ -303,6 +358,29 @@ async def start_execution(assessment_id: str) -> Execution:
 
 def _reset_store_for_tests() -> None:
     """Test-only helper to clear state between test cases."""
-    with _lock:
-        _executions.clear()
-        _results.clear()
+    with get_session() as session:
+        session.query(ExecutionResultORM).delete()
+        session.query(ExecutionORM).delete()
+        session.commit()
+
+
+def _seed_execution_for_tests(
+    execution: Execution, results: List[ExecutionResult] | None = None
+) -> None:
+    """
+    Test-only helper: writes an `Execution` (and, optionally, its
+    `ExecutionResult`s) straight to the database, bypassing the real
+    Playwright-driven pipeline.
+
+    Replaces the pre-DB pattern of poking `execution_service._executions`
+    / `execution_service._results` directly (those in-memory dicts no
+    longer exist) -- tests that need a Completed execution to build a
+    report from (or similar) should construct the `Execution` /
+    `ExecutionResult` objects themselves and pass them in here, exactly
+    as before.
+    """
+    with get_session() as session:
+        session.add(ExecutionORM(**execution.model_dump()))
+        for result in results or []:
+            session.add(ExecutionResultORM(**result.model_dump()))
+        session.commit()

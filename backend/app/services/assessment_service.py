@@ -1,23 +1,21 @@
 """
-In-memory data access + business logic for Security Assessments.
+Database-backed data access + business logic for Security Assessments.
 
 Mirrors `app/services/target_service.py` and
-`app/services/payload_service.py`: a process-local store behind a
-small function-based API. An Assessment references a Target and a set
-of Payloads by id — this layer validates those references exist (via
-the target/payload services) and denormalizes `target_name` /
-`payload_count` onto the stored record so the API doesn't need to do
-joins on every read.
-
-There is no execution engine yet — creating/updating an assessment
-never actually runs anything against the target.
+`app/services/payload_service.py`. An Assessment references a Target
+and a set of Payloads by id — this layer validates those references
+exist (via the target/payload services) and denormalizes
+`target_name` / `payload_count` onto the stored record so the API
+doesn't need to do joins on every read. `payload_ids` (a `list[str]`
+on the Pydantic side) is stored as a JSON column.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from threading import Lock
 
+from app.db.base import get_session
+from app.db.models import AssessmentORM, ExecutionORM, ExecutionResultORM, FindingORM, ReportORM
 from app.models.assessment import Assessment
 from app.schemas.assessment import AssessmentCreate, AssessmentUpdate
 from app.services import payload_service, target_service
@@ -37,11 +35,6 @@ class InvalidReferenceError(Exception):
     """Raised when an assessment references a target/payload id that doesn't exist."""
 
 
-# --- In-memory store ---
-_store: dict[str, Assessment] = {}
-_lock = Lock()
-
-
 def _resolve_target_name(target_id: str) -> str:
     try:
         return target_service.get_target(target_id).name
@@ -57,17 +50,34 @@ def _validate_payload_ids(payload_ids: list[str]) -> None:
             raise InvalidReferenceError(f"Payload '{payload_id}' was not found.") from exc
 
 
+def _to_domain(row: AssessmentORM) -> Assessment:
+    return Assessment(
+        id=row.id,
+        name=row.name,
+        target_id=row.target_id,
+        target_name=row.target_name,
+        payload_ids=list(row.payload_ids or []),
+        payload_count=row.payload_count,
+        status=row.status,
+        risk_score=row.risk_score,
+        findings_count=row.findings_count,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
 def list_assessments() -> list[Assessment]:
-    with _lock:
-        return list(_store.values())
+    with get_session() as session:
+        rows = session.query(AssessmentORM).order_by(AssessmentORM.created_at).all()
+        return [_to_domain(row) for row in rows]
 
 
 def get_assessment(assessment_id: str) -> Assessment:
-    with _lock:
-        assessment = _store.get(assessment_id)
-    if assessment is None:
-        raise AssessmentNotFoundError(assessment_id)
-    return assessment
+    with get_session() as session:
+        row = session.get(AssessmentORM, assessment_id)
+        if row is None:
+            raise AssessmentNotFoundError(assessment_id)
+        return _to_domain(row)
 
 
 def create_assessment(payload_in: AssessmentCreate) -> Assessment:
@@ -84,15 +94,18 @@ def create_assessment(payload_in: AssessmentCreate) -> Assessment:
         risk_score=payload_in.risk_score,
         findings_count=payload_in.findings_count,
     )
-    with _lock:
-        _store[assessment.id] = assessment
-    return assessment
+    with get_session() as session:
+        row = AssessmentORM(**assessment.model_dump())
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        return _to_domain(row)
 
 
 def update_assessment(assessment_id: str, payload_in: AssessmentUpdate) -> Assessment:
-    with _lock:
-        existing = _store.get(assessment_id)
-        if existing is None:
+    with get_session() as session:
+        row = session.get(AssessmentORM, assessment_id)
+        if row is None:
             raise AssessmentNotFoundError(assessment_id)
 
         updates = payload_in.model_dump(exclude_unset=True)
@@ -104,21 +117,71 @@ def update_assessment(assessment_id: str, payload_in: AssessmentUpdate) -> Asses
             _validate_payload_ids(updates["payload_ids"])
             updates["payload_count"] = len(updates["payload_ids"])
 
-        updated = existing.model_copy(
-            update={**updates, "updated_at": datetime.now(timezone.utc)}
-        )
-        _store[assessment_id] = updated
-        return updated
+        for field, value in updates.items():
+            setattr(row, field, value)
+        row.updated_at = datetime.now(timezone.utc)
+
+        session.commit()
+        session.refresh(row)
+        return _to_domain(row)
 
 
 def delete_assessment(assessment_id: str) -> None:
-    with _lock:
-        if assessment_id not in _store:
+    """
+    Delete an assessment along with everything derived from it --
+    its Executions, their ExecutionResults, any Findings raised
+    against those results, and any generated Reports.
+
+    Without this cascade, an Execution row survives with an
+    `assessment_id` that no longer matches anything, and the
+    Executions page (which joins executions to assessments purely by
+    id) has no name to show -- hence the "Unknown assessment" label.
+    Since none of that history is viewable or re-runnable once its
+    parent assessment is gone anyway, deleting it together with the
+    assessment is the correct behavior, not just a cosmetic fix.
+    """
+    with get_session() as session:
+        row = session.get(AssessmentORM, assessment_id)
+        if row is None:
             raise AssessmentNotFoundError(assessment_id)
-        del _store[assessment_id]
+
+        execution_ids = [
+            execution_id
+            for (execution_id,) in session.query(ExecutionORM.id).filter(
+                ExecutionORM.assessment_id == assessment_id
+            )
+        ]
+
+        if execution_ids:
+            result_ids = [
+                result_id
+                for (result_id,) in session.query(ExecutionResultORM.id).filter(
+                    ExecutionResultORM.execution_id.in_(execution_ids)
+                )
+            ]
+            if result_ids:
+                session.query(FindingORM).filter(
+                    FindingORM.execution_result_id.in_(result_ids)
+                ).delete(synchronize_session=False)
+
+            session.query(ExecutionResultORM).filter(
+                ExecutionResultORM.execution_id.in_(execution_ids)
+            ).delete(synchronize_session=False)
+
+            session.query(ExecutionORM).filter(
+                ExecutionORM.assessment_id == assessment_id
+            ).delete(synchronize_session=False)
+
+        session.query(ReportORM).filter(ReportORM.assessment_id == assessment_id).delete(
+            synchronize_session=False
+        )
+
+        session.delete(row)
+        session.commit()
 
 
 def _reset_store_for_tests() -> None:
     """Test-only helper to clear state between test cases."""
-    with _lock:
-        _store.clear()
+    with get_session() as session:
+        session.query(AssessmentORM).delete()
+        session.commit()

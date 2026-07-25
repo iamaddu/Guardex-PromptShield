@@ -1,9 +1,11 @@
 """
 Security Assessment endpoints.
 
-An Assessment pairs one Target with a set of Payloads. There is no
-execution engine yet (no Playwright/Selenium, no OWASP detection, no
-automated risk scoring) — this is CRUD-only record-keeping. Data lives
+An Assessment pairs one Target with a set of Payloads. This module is
+CRUD-only record-keeping for that pairing — the actual Playwright-driven
+execution, OWASP detection, and risk scoring live in
+`app/services/execution_service.py` (triggered via
+`POST /api/v1/executions/start/{assessment_id}`), not here. Data lives
 in memory only for now — see `app/services/assessment_service.py`.
 """
 

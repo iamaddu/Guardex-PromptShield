@@ -6,7 +6,7 @@ import type {
   AssessmentUpdateInput,
 } from "@/features/assessments/types";
 
-const BASE_PATH = "/api/v1/assessments";
+const BASE_PATH = "/assessments";
 
 export function fetchAssessments(): Promise<AssessmentListResponse> {
   return apiRequest<AssessmentListResponse>(BASE_PATH);

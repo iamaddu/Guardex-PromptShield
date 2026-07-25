@@ -71,7 +71,8 @@ class RuleBasedRiskEngine(RiskEngine):
 
         for finding in findings:
             weight = _SEVERITY_WEIGHTS.get(finding.severity, _SEVERITY_WEIGHTS["Informational"])
-            contribution_score = weight * (finding.confidence / 100)
+            confidence_factor = finding.confidence / 100
+            contribution_score = weight * confidence_factor
             total += contribution_score
             contributions.append(
                 FindingContribution(finding=finding.title, score=round(contribution_score, 2))

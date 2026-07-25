@@ -1,18 +1,19 @@
 """
-In-memory data access + business logic for Targets.
+Database-backed data access + business logic for Targets.
 
-There is no database yet (PostgreSQL comes later). Targets are held
-in a simple process-local list. This is intentionally isolated behind
-a small function-based service API so that swapping in a real
-repository/ORM later only requires changing this module — routes and
-schemas stay the same.
+Targets are persisted via SQLAlchemy (see `app/db/base.py` and
+`app/db/models.py`). This module is the only place that knows a
+database is involved — routes and schemas are unchanged, and every
+public function here still takes/returns the same Pydantic `Target`
+model as before the DB swap.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from threading import Lock
 
+from app.db.base import get_session
+from app.db.models import TargetORM
 from app.models.target import Target
 from app.schemas.target import TargetCreate, TargetUpdate
 
@@ -25,56 +26,70 @@ class TargetNotFoundError(Exception):
         super().__init__(f"Target '{target_id}' was not found.")
 
 
-# --- In-memory store ---
-# A dict keyed by id gives O(1) lookups for get/update/delete while
-# `list_targets` still returns them in insertion order (dicts preserve
-# insertion order in Python 3.7+).
-_store: dict[str, Target] = {}
-_lock = Lock()
+def _to_domain(row: TargetORM) -> Target:
+    return Target(
+        id=row.id,
+        name=row.name,
+        description=row.description,
+        chatbot_url=row.chatbot_url,
+        auth_required=row.auth_required,
+        status=row.status,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
 
 
 def list_targets() -> list[Target]:
-    with _lock:
-        return list(_store.values())
+    with get_session() as session:
+        rows = session.query(TargetORM).order_by(TargetORM.created_at).all()
+        return [_to_domain(row) for row in rows]
 
 
 def get_target(target_id: str) -> Target:
-    with _lock:
-        target = _store.get(target_id)
-    if target is None:
-        raise TargetNotFoundError(target_id)
-    return target
+    with get_session() as session:
+        row = session.get(TargetORM, target_id)
+        if row is None:
+            raise TargetNotFoundError(target_id)
+        return _to_domain(row)
 
 
 def create_target(payload: TargetCreate) -> Target:
     target = Target(**payload.model_dump())
-    with _lock:
-        _store[target.id] = target
-    return target
+    with get_session() as session:
+        row = TargetORM(**target.model_dump())
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        return _to_domain(row)
 
 
 def update_target(target_id: str, payload: TargetUpdate) -> Target:
-    with _lock:
-        existing = _store.get(target_id)
-        if existing is None:
+    with get_session() as session:
+        row = session.get(TargetORM, target_id)
+        if row is None:
             raise TargetNotFoundError(target_id)
 
         updates = payload.model_dump(exclude_unset=True)
-        updated = existing.model_copy(
-            update={**updates, "updated_at": datetime.now(timezone.utc)}
-        )
-        _store[target_id] = updated
-        return updated
+        for field, value in updates.items():
+            setattr(row, field, value)
+        row.updated_at = datetime.now(timezone.utc)
+
+        session.commit()
+        session.refresh(row)
+        return _to_domain(row)
 
 
 def delete_target(target_id: str) -> None:
-    with _lock:
-        if target_id not in _store:
+    with get_session() as session:
+        row = session.get(TargetORM, target_id)
+        if row is None:
             raise TargetNotFoundError(target_id)
-        del _store[target_id]
+        session.delete(row)
+        session.commit()
 
 
 def _reset_store_for_tests() -> None:
     """Test-only helper to clear state between test cases."""
-    with _lock:
-        _store.clear()
+    with get_session() as session:
+        session.query(TargetORM).delete()
+        session.commit()

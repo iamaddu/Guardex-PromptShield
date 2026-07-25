@@ -6,7 +6,7 @@ import type {
   TargetUpdateInput,
 } from "@/features/targets/types";
 
-const BASE_PATH = "/api/v1/targets";
+const BASE_PATH = "/targets";
 
 export function fetchTargets(): Promise<TargetListResponse> {
   return apiRequest<TargetListResponse>(BASE_PATH);

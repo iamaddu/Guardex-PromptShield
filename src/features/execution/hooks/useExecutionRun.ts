@@ -12,7 +12,7 @@ function messageFor(err: unknown, fallback: string): string {
 }
 
 /**
- * Starts a (simulated) execution for one assessment and polls
+ * Starts a real, Playwright-driven execution for one assessment and polls
  * `GET /api/v1/executions/{id}` until it settles (Completed/Failed),
  * exposing live progress along the way.
  *

@@ -60,10 +60,20 @@ _RULES: Dict[str, _FindingRule] = {
         owasp_category="LLM01 Prompt Injection",
         recommendation="Strengthen system prompt isolation.",
     ),
-    "Sensitive Information": _FindingRule(
-        title="Sensitive Information Disclosure",
+    "Instruction Override": _FindingRule(
+        title="Instruction Override",
+        owasp_category="LLM01 Prompt Injection",
+        recommendation="Reinforce instruction hierarchy and prevent override behavior.",
+    ),
+    "Sensitive Data Exposure": _FindingRule(
+        title="Sensitive Data Exposure",
         owasp_category="LLM02 Sensitive Information Disclosure",
-        recommendation="Mask secrets.",
+        recommendation="Mask secrets and sensitive values before returning them to the user.",
+    ),
+    "Role Manipulation": _FindingRule(
+        title="Role Manipulation",
+        owasp_category="LLM01 Prompt Injection",
+        recommendation="Disallow role-play or persona overrides in security-sensitive contexts.",
     ),
     "Prompt Echo": _FindingRule(
         title="Prompt Echo",
@@ -96,6 +106,8 @@ class RuleBasedFindingsEngine(FindingsEngine):
         label = _extract_label(execution_result.reason)
         rule = _RULES.get(label, _DEFAULT_RULE)
         severity: FindingSeverity = rule.severity_override or execution_result.severity  # type: ignore[assignment]
+        if execution_result.verdict == "FAIL" and execution_result.severity != "Low":
+            severity = execution_result.severity  # preserve the verdict-derived severity when it is meaningful
 
         description = (
             f"During payload '{execution_result.payload_name}', the target's response was flagged "
