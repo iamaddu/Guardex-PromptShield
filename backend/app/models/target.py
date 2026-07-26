@@ -27,5 +27,18 @@ class Target(BaseModel):
     chatbot_url: str
     auth_required: bool = False
     status: TargetStatus = "active"
+    # Optional CSS selector overrides for this specific target's chat
+    # UI, used by BrowserService instead of its generic heuristics (see
+    # `_INPUT_SELECTORS` / `_RESPONSE_CONTAINER_SELECTORS` /
+    # `_SEND_BUTTON_SELECTORS` in browser_service.py) when the generic
+    # ones don't match this target's markup. Each one is tried FIRST,
+    # falling back to the normal generic heuristic if it doesn't
+    # resolve -- so leaving these unset (the default for every existing
+    # Target) reproduces the exact same behavior as before these fields
+    # existed, and a wrong override degrades to "as if unset" rather
+    # than hard-failing the whole run.
+    input_selector: str | None = None
+    response_selector: str | None = None
+    send_button_selector: str | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

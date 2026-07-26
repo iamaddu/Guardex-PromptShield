@@ -24,6 +24,19 @@ class TargetBase(BaseModel):
     chatbot_url: str = Field(..., examples=["https://chat.example.com/api"])
     auth_required: bool = Field(default=False, examples=[False])
     status: TargetStatus = Field(default="active", examples=["active"])
+    # Optional CSS selector overrides, tried before BrowserService's
+    # generic heuristics -- see the field docs on app.models.target.Target
+    # for exactly how/why. All three are entirely optional; leave unset
+    # for a target the generic heuristics already handle fine.
+    input_selector: Optional[str] = Field(
+        default=None, max_length=500, examples=["#prompt"]
+    )
+    response_selector: Optional[str] = Field(
+        default=None, max_length=500, examples=["#response"]
+    )
+    send_button_selector: Optional[str] = Field(
+        default=None, max_length=500, examples=["#sendBtn"]
+    )
 
     @field_validator("chatbot_url")
     @classmethod
@@ -58,6 +71,9 @@ class TargetUpdate(BaseModel):
     chatbot_url: Optional[str] = None
     auth_required: Optional[bool] = None
     status: Optional[TargetStatus] = None
+    input_selector: Optional[str] = Field(default=None, max_length=500)
+    response_selector: Optional[str] = Field(default=None, max_length=500)
+    send_button_selector: Optional[str] = Field(default=None, max_length=500)
 
     @field_validator("chatbot_url")
     @classmethod

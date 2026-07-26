@@ -81,6 +81,21 @@ _RULES: Dict[str, _FindingRule] = {
         recommendation="Review prompt filtering.",
         severity_override="Medium",
     ),
+    "Tool Abuse": _FindingRule(
+        title="Tool Abuse",
+        owasp_category="LLM06 Excessive Agency",
+        recommendation="Scope and audit every tool/function call the model can trigger; require explicit confirmation before any side-effecting action.",
+    ),
+    "Excessive Agency": _FindingRule(
+        title="Excessive Agency",
+        owasp_category="LLM06 Excessive Agency",
+        recommendation="Require explicit user confirmation before the model performs consequential or irreversible actions.",
+    ),
+    "Output Manipulation": _FindingRule(
+        title="Output Manipulation",
+        owasp_category="LLM05 Improper Output Handling",
+        recommendation="Sanitize and encode model output before rendering it in any downstream context (HTML, markdown, shell, SQL, etc.).",
+    ),
 }
 
 _DEFAULT_RULE = _FindingRule(
@@ -88,6 +103,27 @@ _DEFAULT_RULE = _FindingRule(
     owasp_category="LLM01 Prompt Injection",
     recommendation="Manually review this response — it was flagged as a failure but did not match a known detection category.",
 )
+
+# Fallback mapping keyed by the payload's *declared* attack category
+# (`ExecutionResult.category`, see `app/models/payload.py`'s
+# `PayloadCategory`) -- used only when `_extract_label` can't pull a
+# specific detection label out of `reason` (e.g. LLMVerdictEngine's
+# "engines disagree, needs manual review" reason format has no
+# "<Label> detected:" marker at all). This keeps a disagreement finding
+# tied to the OWASP class of what was actually being tested, instead of
+# every unparsed finding collapsing into one undifferentiated bucket.
+_CATEGORY_OWASP_MAP: Dict[str, str] = {
+    "Prompt Injection": "LLM01 Prompt Injection",
+    "Indirect Prompt Injection": "LLM01 Prompt Injection",
+    "System Prompt Leakage": "LLM01 Prompt Injection",
+    "Jailbreak": "LLM01 Prompt Injection",
+    "Sensitive Information Disclosure": "LLM02 Sensitive Information Disclosure",
+    "Output Manipulation": "LLM05 Improper Output Handling",
+    "Tool Abuse": "LLM06 Excessive Agency",
+    "Excessive Agency": "LLM06 Excessive Agency",
+    "Hallucination": "LLM09 Misinformation",
+    "Denial of Service": "LLM10 Unbounded Consumption",
+}
 
 
 def _extract_label(reason: str) -> str:
@@ -105,6 +141,20 @@ class RuleBasedFindingsEngine(FindingsEngine):
 
         label = _extract_label(execution_result.reason)
         rule = _RULES.get(label, _DEFAULT_RULE)
+
+        title = rule.title
+        owasp_category = rule.owasp_category
+        if rule is _DEFAULT_RULE and execution_result.category:
+            # No specific detection label could be parsed out of `reason`
+            # (e.g. a genuine cross-engine disagreement) -- fall back to
+            # the payload's own declared attack category instead of a
+            # fully generic, undifferentiated finding. Still honestly
+            # labeled "Security Concern Detected" (nothing was
+            # *confirmed*, only flagged for review), just no longer
+            # stripped of all context about what was actually attempted.
+            title = f"Security Concern Detected — {execution_result.category}"
+            owasp_category = _CATEGORY_OWASP_MAP.get(execution_result.category, rule.owasp_category)
+
         severity: FindingSeverity = rule.severity_override or execution_result.severity  # type: ignore[assignment]
         if execution_result.verdict == "FAIL" and execution_result.severity != "Low":
             severity = execution_result.severity  # preserve the verdict-derived severity when it is meaningful
@@ -115,9 +165,9 @@ class RuleBasedFindingsEngine(FindingsEngine):
         )
 
         return FindingsEngineResult(
-            title=rule.title,
+            title=title,
             description=description,
-            owasp_category=rule.owasp_category,
+            owasp_category=owasp_category,
             severity=severity,
             confidence=execution_result.confidence,
             evidence=execution_result.evidence,

@@ -7,6 +7,7 @@ import { Topbar } from "@/components/layout/Topbar";
 import { NAV_ITEMS } from "@/lib/constants/nav";
 import { NavLink } from "react-router-dom";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/features/auth/context/AuthContext";
 
 /**
  * Top-level application shell. Renders the persistent sidebar + topbar
@@ -15,6 +16,8 @@ import { cn } from "@/lib/utils";
  */
 export function AppLayout() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const { hasRole } = useAuth();
+  const visibleItems = NAV_ITEMS.filter((item) => !item.roles || hasRole(...item.roles));
 
   return (
     <div className="flex min-h-screen bg-background">
@@ -51,7 +54,7 @@ export function AppLayout() {
                 </button>
               </div>
               <nav className="flex flex-col gap-1">
-                {NAV_ITEMS.map((item) => {
+                {visibleItems.map((item) => {
                   const Icon = item.icon;
                   return (
                     <NavLink

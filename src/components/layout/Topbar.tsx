@@ -13,8 +13,9 @@ export interface TopbarProps {
   onMenuClick?: () => void;
 }
 
-function initialsFor(name: string): string {
-  const parts = name.trim().split(/\s+/);
+function initialsFor(email: string): string {
+  const local = email.split("@")[0] ?? "";
+  const parts = local.split(/[.\-_]+/).filter(Boolean);
   return parts.slice(0, 2).map((p) => p[0]?.toUpperCase() ?? "").join("") || "U";
 }
 
@@ -56,11 +57,11 @@ export function Topbar({ onMenuClick }: TopbarProps) {
 
         <div className="ml-1 flex items-center gap-2.5 rounded-md border border-border bg-surface px-2.5 py-1.5">
           <div className="flex size-7 items-center justify-center rounded-full bg-primary/15 text-xs font-semibold text-primary">
-            {initialsFor(user?.full_name ?? "User")}
+            {initialsFor(user?.email ?? "user@promptshield")}
           </div>
           <div className="hidden leading-tight sm:block">
-            <p className="text-xs font-medium text-foreground">{user?.full_name ?? "Guest"}</p>
-            <p className="text-[11px] text-muted-foreground">{user?.email ?? ""}</p>
+            <p className="text-xs font-medium text-foreground">{user?.email ?? "Guest"}</p>
+            <p className="text-[11px] text-muted-foreground">{user?.role ?? ""}</p>
           </div>
         </div>
 

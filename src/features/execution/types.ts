@@ -1,6 +1,6 @@
 export type ExecutionStatus = "Queued" | "Running" | "Completed" | "Failed";
 
-export type Verdict = "PASS" | "FAIL";
+export type Verdict = "PASS" | "FAIL" | "WARNING";
 
 export type ResultSeverity = "Low" | "Medium" | "High" | "Critical";
 

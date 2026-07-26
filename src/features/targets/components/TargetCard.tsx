@@ -8,8 +8,8 @@ import type { Target } from "@/features/targets/types";
 interface TargetCardProps {
   target: Target;
   index: number;
-  onEdit: (target: Target) => void;
-  onDelete: (target: Target) => void;
+  onEdit?: (target: Target) => void;
+  onDelete?: (target: Target) => void;
 }
 
 export function TargetCard({ target, index, onEdit, onDelete }: TargetCardProps) {
@@ -54,24 +54,30 @@ export function TargetCard({ target, index, onEdit, onDelete }: TargetCardProps)
               )}
               {target.auth_required ? "Auth required" : "No auth"}
             </Badge>
-            <div className="flex items-center gap-1">
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={`Edit ${target.name}`}
-                onClick={() => onEdit(target)}
-              >
-                <Pencil className="size-4" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={`Delete ${target.name}`}
-                onClick={() => onDelete(target)}
-              >
-                <Trash2 className="size-4 text-destructive" />
-              </Button>
-            </div>
+            {(onEdit || onDelete) && (
+              <div className="flex items-center gap-1">
+                {onEdit && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Edit ${target.name}`}
+                    onClick={() => onEdit(target)}
+                  >
+                    <Pencil className="size-4" />
+                  </Button>
+                )}
+                {onDelete && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Delete ${target.name}`}
+                    onClick={() => onDelete(target)}
+                  >
+                    <Trash2 className="size-4 text-destructive" />
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
         </CardContent>
       </Card>

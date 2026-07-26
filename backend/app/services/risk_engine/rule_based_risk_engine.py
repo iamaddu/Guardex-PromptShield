@@ -21,6 +21,18 @@ back to the Informational weight (1) rather than raising — a Finding's
 Critical), so this only matters if that type widens later (e.g. an
 "Informational" severity is added) or a future FindingsEngine
 implementation supplies something unexpected.
+
+Severity floor: the level from the table above is a floor, not the
+final answer -- it's raised to at least the level implied by the
+single worst finding present (at >=80% confidence), regardless of how
+many other findings there are. Without this, one lone Critical finding
+maxes out at score 40 (40 weight x 100% confidence), which sits at the
+very TOP of the LOW bucket -- meaning a single confirmed, high-
+confidence Critical vulnerability (e.g. a verbatim system-prompt leak)
+could never be labeled anything worse than "LOW risk" no matter how
+severe or certain it is, simply because nothing else failed alongside
+it. A real Critical finding should never read as low-priority just
+because it was the only thing found.
 """
 
 from __future__ import annotations
@@ -53,6 +65,17 @@ _LEVEL_THRESHOLDS: List[tuple[int, RiskLevel]] = [
     (100, "CRITICAL"),
 ]
 
+_LEVEL_RANK: Dict[RiskLevel, int] = {"SAFE": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
+
+# A single finding of this severity, confirmed at high confidence, sets
+# a floor for the overall risk_level -- see the severity-floor note in
+# the module docstring above for why this exists.
+_SEVERITY_FLOOR: Dict[str, RiskLevel] = {
+    "Critical": "HIGH",
+    "High": "MEDIUM",
+}
+_SEVERITY_FLOOR_MIN_CONFIDENCE = 80
+
 
 def _risk_level(score: int) -> RiskLevel:
     for upper_bound, level in _LEVEL_THRESHOLDS:
@@ -68,6 +91,7 @@ class RuleBasedRiskEngine(RiskEngine):
         breakdown = ScoreBreakdown()
         contributions: List[FindingContribution] = []
         total = 0.0
+        floor_level: RiskLevel = "SAFE"
 
         for finding in findings:
             weight = _SEVERITY_WEIGHTS.get(finding.severity, _SEVERITY_WEIGHTS["Informational"])
@@ -90,11 +114,19 @@ class RuleBasedRiskEngine(RiskEngine):
             else:
                 breakdown.informational += 1
 
+            if finding.confidence >= _SEVERITY_FLOOR_MIN_CONFIDENCE:
+                candidate_floor = _SEVERITY_FLOOR.get(finding.severity)
+                if candidate_floor and _LEVEL_RANK[candidate_floor] > _LEVEL_RANK[floor_level]:
+                    floor_level = candidate_floor
+
         risk_score = min(100, round(total))
+        risk_level = _risk_level(risk_score)
+        if _LEVEL_RANK[floor_level] > _LEVEL_RANK[risk_level]:
+            risk_level = floor_level
 
         return RiskEngineResult(
             risk_score=risk_score,
-            risk_level=_risk_level(risk_score),
+            risk_level=risk_level,
             finding_count=len(findings),
             score_breakdown=breakdown,
             finding_contributions=contributions,

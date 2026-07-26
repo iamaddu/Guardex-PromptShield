@@ -12,6 +12,15 @@ that raw text, run once by `execution_service.py` right after capture
 to the `VerdictEngine`, or compared against the payload prompt by
 `SemanticService`.
 
+Note: `clean()` strips every HTML tag (`_HTML_TAG_PATTERN`), which
+also strips any attack markup a target might echo back verbatim (e.g.
+a reflected `<script>` tag). `execution_service.py` therefore keeps
+the pre-cleaning text around separately and passes it to the
+`VerdictEngine` too (as `VerdictEngineInput.raw_response`) purely so
+the Output Manipulation check can still see it — everything else
+(storage, display, semantic comparison, every other detection check)
+uses the cleaned text from here, unchanged.
+
 Kept as its own small, single-purpose module (not folded into
 `GenericPromptAdapter` or `BrowserService`) so it can be reused
 anywhere else raw captured text needs cleaning, and so neither of

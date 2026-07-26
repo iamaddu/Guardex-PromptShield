@@ -38,7 +38,7 @@ from app.models.report import (
     ReportResult,
     ReportScoreBreakdown,
 )
-from app.services import assessment_service, execution_service, finding_service, target_service
+from app.services import assessment_service, execution_service, finding_service, payload_service, target_service
 from app.services.risk_engine.factory import get_risk_engine
 
 
@@ -94,34 +94,10 @@ def _latest_execution_for(assessment_id: str) -> Optional[Execution]:
     return max(executions, key=sort_key)
 
 
-def _find_report_for_execution(execution_id: str) -> Optional[Report]:
-    """
-    Return the most recently generated Report already stored for this
-    execution, if one exists.
-
-    `generate_report()` is called from the frontend on every "View
-    Report" / "Download PDF" click, not just once -- without this
-    check each click would INSERT another identical Report row (same
-    execution, same findings, same score) since nothing else in that
-    function is idempotent. A given execution's results never change
-    after it completes, so re-using the existing snapshot is both
-    correct and avoids unbounded duplicate rows on the Reports page.
-    """
-    with get_session() as session:
-        row = (
-            session.query(ReportORM)
-            .filter(ReportORM.execution_id == execution_id)
-            .order_by(ReportORM.generated_at.desc())
-            .first()
-        )
-        return _to_domain(row) if row is not None else None
-
-
 def generate_report(assessment_id: str) -> Report:
     """
-    Return the existing Report snapshot for an assessment's most
-    recent execution, generating and storing one only if none exists
-    yet for that execution (see `_find_report_for_execution`).
+    Build and store a fresh Report snapshot for an assessment's most
+    recent execution.
 
     Raises `assessment_service.AssessmentNotFoundError`,
     `target_service.TargetNotFoundError`, or `NoExecutionToReportError`.
@@ -133,13 +109,15 @@ def generate_report(assessment_id: str) -> Report:
     if execution is None:
         raise NoExecutionToReportError(assessment_id)
 
-    existing_report = _find_report_for_execution(execution.id)
-    if existing_report is not None:
-        return existing_report
-
     results = execution_service.get_results(execution.id)
     result_ids = {r.id for r in results}
     findings = [f for f in finding_service.list_findings() if f.execution_result_id in result_ids]
+
+    # A payload used in this execution may since have been edited or
+    # deleted from the Payload Library -- look prompts up once, up
+    # front, and tolerate a missing id rather than letting a stale
+    # reference break report generation.
+    payload_prompts = {p.id: p.prompt for p in payload_service.list_payloads()}
 
     risk_result = get_risk_engine().calculate(findings)
 
@@ -179,6 +157,9 @@ def generate_report(assessment_id: str) -> Report:
                 severity=r.severity,
                 confidence=r.confidence,
                 response_time_ms=r.response_time_ms,
+                prompt=payload_prompts.get(r.payload_id, ""),
+                response=r.response,
+                reason=r.reason,
             )
             for r in results
         ],

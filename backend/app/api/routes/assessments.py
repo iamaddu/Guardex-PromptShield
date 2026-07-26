@@ -11,8 +11,9 @@ in memory only for now — see `app/services/assessment_service.py`.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 
+from app.api.deps import get_current_user, require_role
 from app.core.logging import get_logger
 from app.schemas.assessment import (
     AssessmentCreate,
@@ -25,7 +26,7 @@ from app.services.assessment_service import AssessmentNotFoundError, InvalidRefe
 
 logger = get_logger(__name__)
 
-router = APIRouter(prefix="/assessments", tags=["Assessments"])
+router = APIRouter(prefix="/assessments", tags=["Assessments"], dependencies=[Depends(get_current_user)])
 
 
 @router.get(
@@ -44,6 +45,7 @@ def get_assessments() -> AssessmentListResponse:
     response_model=AssessmentRead,
     status_code=status.HTTP_201_CREATED,
     summary="Create a new assessment",
+    dependencies=[Depends(require_role("Admin", "Analyst"))],
 )
 def create_assessment(payload: AssessmentCreate) -> AssessmentRead:
     try:
@@ -58,6 +60,7 @@ def create_assessment(payload: AssessmentCreate) -> AssessmentRead:
     "/{assessment_id}",
     response_model=AssessmentRead,
     summary="Update an existing assessment",
+    dependencies=[Depends(require_role("Admin", "Analyst"))],
 )
 def update_assessment(assessment_id: str, payload: AssessmentUpdate) -> AssessmentRead:
     try:
@@ -75,6 +78,7 @@ def update_assessment(assessment_id: str, payload: AssessmentUpdate) -> Assessme
     status_code=status.HTTP_204_NO_CONTENT,
     response_model=None,
     summary="Delete an assessment",
+    dependencies=[Depends(require_role("Admin", "Analyst"))],
 )
 def delete_assessment(assessment_id: str) -> None:
     try:

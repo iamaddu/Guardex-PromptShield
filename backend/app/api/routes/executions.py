@@ -9,7 +9,8 @@ GenericPromptAdapter -> VerdictEngine -> FindingsEngine -> RiskEngine).
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
+from app.api.deps import get_current_user, require_role
 from app.core.logging import get_logger
 from app.schemas.execution import (
     ExecutionDetailRead,
@@ -23,7 +24,7 @@ from app.services.target_service import TargetNotFoundError
 
 logger = get_logger(__name__)
 
-router = APIRouter(prefix="/executions", tags=["Execution Engine"])
+router = APIRouter(prefix="/executions", tags=["Execution Engine"], dependencies=[Depends(get_current_user)])
 
 
 @router.get(
@@ -56,6 +57,7 @@ def get_execution(execution_id: str) -> ExecutionDetailRead:
     status_code=status.HTTP_204_NO_CONTENT,
     response_model=None,
     summary="Delete an execution and its history",
+    dependencies=[Depends(require_role("Admin", "Analyst"))],
 )
 def delete_execution(execution_id: str) -> None:
     try:
@@ -74,6 +76,7 @@ def delete_execution(execution_id: str) -> None:
         "execution, and kicks off the real, Playwright-driven per-payload run "
         "in the background. Poll GET /api/v1/executions/{id} to observe progress."
     ),
+    dependencies=[Depends(require_role("Admin", "Analyst"))],
 )
 async def start_execution(assessment_id: str) -> ExecutionRead:
     try:

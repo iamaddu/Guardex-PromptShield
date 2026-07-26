@@ -5,24 +5,31 @@ pydantic-settings==2.6.1
 
 # database
 sqlalchemy==2.0.36
-
-# PostgreSQL driver
+# PostgreSQL driver -- only imported when DATABASE_URL points at
+# postgresql+psycopg2://..., harmless to install for SQLite dev too.
 psycopg2-binary==2.9.10
 
-# browser automation
+# browser automation (Execution Engine)
 playwright==1.48.0
 
-# Hybrid Verdict Engine
+# Hybrid Verdict Engine -- semantic similarity signal
 sentence-transformers==3.3.1
 
-# report generation
+# report PDF generation
 reportlab==4.2.5
 
-# Authentication
+# authentication / RBAC
+pyjwt==2.9.0
 passlib[bcrypt]==1.7.4
-python-jose[cryptography]==3.3.0
+# Pinned to 4.0.1, not the newest release: passlib 1.7.4's bcrypt
+# backend reads `bcrypt.__about__.__version__`, which bcrypt>=4.1
+# removed -- that combination still works, but logs a spurious
+# "(trapped) error reading bcrypt version" warning on every startup.
+# 4.0.1 keeps that attribute and avoids the warning entirely.
+bcrypt==4.0.1
 
 # testing
 pytest==8.3.3
 pytest-asyncio==0.24.0
 httpx==0.27.2
+

@@ -9,7 +9,8 @@ Data lives in memory only for now — see `app/services/finding_service.py`.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
+from app.api.deps import get_current_user
 from app.core.logging import get_logger
 from app.schemas.finding import FindingListResponse, FindingRead
 from app.services import finding_service
@@ -17,7 +18,7 @@ from app.services.finding_service import FindingNotFoundError
 
 logger = get_logger(__name__)
 
-router = APIRouter(prefix="/findings", tags=["Findings"])
+router = APIRouter(prefix="/findings", tags=["Findings"], dependencies=[Depends(get_current_user)])
 
 
 @router.get(

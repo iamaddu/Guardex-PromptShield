@@ -15,6 +15,22 @@ from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def _parse_bool(value, default: bool = False) -> bool:
+    """Shared permissive bool-from-env-string parsing, used by both DEBUG and COOKIE_SECURE."""
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "t", "yes", "y", "on"}:
+            return True
+        if normalized in {"0", "false", "f", "no", "n", "off"}:
+            return False
+        return default
+    return bool(value)
+
+
 class Settings(BaseSettings):
     """Central application settings, populated from the environment."""
 
@@ -36,18 +52,7 @@ class Settings(BaseSettings):
     @field_validator("DEBUG", mode="before")
     @classmethod
     def parse_debug(cls, value):
-        if isinstance(value, bool):
-            return value
-        if value is None:
-            return False
-        if isinstance(value, str):
-            normalized = value.strip().lower()
-            if normalized in {"1", "true", "t", "yes", "y", "on"}:
-                return True
-            if normalized in {"0", "false", "f", "no", "n", "off"}:
-                return False
-            return False
-        return bool(value)
+        return _parse_bool(value, default=False)
 
     # --- API ---
     API_V1_PREFIX: str = "/api/v1"
@@ -76,13 +81,76 @@ class Settings(BaseSettings):
     # SQLAlchemy's Session (see `app/db/base.py`), so the swap is a
     # one-line env var change.
     DATABASE_URL: str = "sqlite:///./promptshield.db"
-# --- Auth ---
-    JWT_SECRET_KEY: str = "change-this-secret-in-your-.env-file"
-    JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 hours
+
     # --- Execution Engine (BrowserService) ---
     EXECUTION_HEADLESS: bool = False
     EXECUTION_TIMEOUT_SECONDS: float = 20.0
+
+    # --- Verdict Engine selection ---
+    # "rule"       -> RuleBasedVerdictEngine only.
+    # "hybrid"     -> RuleBasedVerdictEngine + SemanticService (default).
+    # "llm_hybrid" -> Hybrid, plus a local LLM (Ollama) as a third,
+    #                 independent judge for cases Hybrid itself is
+    #                 uncertain about. See LLMVerdictEngine. Requires
+    #                 Ollama running locally with OLLAMA_MODEL pulled --
+    #                 if it's unreachable, this falls back to the
+    #                 Hybrid result unchanged, never crashes.
+    VERDICT_ENGINE: Literal["rule", "hybrid", "llm_hybrid"] = "hybrid"
+    OLLAMA_BASE_URL: str = "http://localhost:11434"
+    OLLAMA_MODEL: str = "llama3.2:3b"
+    OLLAMA_TIMEOUT_SECONDS: float = 30.0
+    LLM_JUDGE_PROVIDER: Literal["ollama", "groq"] = "ollama"
+    GROQ_API_KEY: str = ""
+    GROQ_MODEL: str = "llama-3.3-70b-versatile"
+    GROQ_TIMEOUT_SECONDS: float = 30.0
+    # --- Auth / RBAC ---
+    # HS256-signed JWTs, carried in httpOnly cookies (never
+    # localStorage/Authorization header) so a successful XSS on the
+    # frontend cannot read or exfiltrate the token -- see
+    # `app/services/auth_service.py` and `app/api/deps.py`.
+    #
+    # JWT_SECRET_KEY has NO safe default: an empty/guessable secret
+    # would let anyone forge tokens for any role, so a real value is
+    # required by `validate_secret_key` below in anything but local
+    # dev with DEBUG=true. Generate one with:
+    #   python -c "import secrets; print(secrets.token_urlsafe(64))"
+    JWT_SECRET_KEY: str = ""
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+
+    @field_validator("JWT_SECRET_KEY")
+    @classmethod
+    def validate_secret_key(cls, value: str, info) -> str:
+        # `info.data` only has fields declared before this one, so
+        # DEBUG (declared above) is safely available here.
+        if not value and not info.data.get("DEBUG", False):
+            raise ValueError(
+                "JWT_SECRET_KEY must be set (non-empty) outside of local development. "
+                "Generate one with: python -c \"import secrets; print(secrets.token_urlsafe(64))\""
+            )
+        return value or "insecure-development-only-secret-do-not-use-in-production"
+
+    # Cookies are Secure (HTTPS-only) + SameSite=Strict by default.
+    # Only relax COOKIE_SECURE to False for plain-HTTP local dev (e.g.
+    # http://localhost) -- browsers refuse Secure cookies over HTTP,
+    # so this has to be an explicit env var, not inferred from ENVIRONMENT.
+    COOKIE_SECURE: bool = True
+    COOKIE_SAMESITE: Literal["strict", "lax", "none"] = "strict"
+
+    @field_validator("COOKIE_SECURE", mode="before")
+    @classmethod
+    def parse_cookie_secure(cls, value):
+        return _parse_bool(value, default=True)
+
+    # --- Initial admin bootstrap ---
+    # If the `users` table is empty at startup, one Admin account is
+    # created from these two values so there's no chicken-and-egg
+    # problem of needing to already be logged in as an Admin to create
+    # the first user. See `app/services/auth_service.py::seed_initial_admin`.
+    # Leave unset to skip bootstrap (e.g. once you already have admins).
+    INITIAL_ADMIN_EMAIL: str = ""
+    INITIAL_ADMIN_PASSWORD: str = ""
 
 
 @lru_cache

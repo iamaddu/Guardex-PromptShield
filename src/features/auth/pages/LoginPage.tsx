@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Navigate, useLocation, useNavigate, Link } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { ShieldCheck } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -83,11 +83,8 @@ export function LoginPage() {
             </Button>
           </form>
 
-          <p className="text-center text-sm text-muted-foreground">
-            Don&apos;t have an account?{" "}
-            <Link to="/register" className="text-primary hover:underline">
-              Create one
-            </Link>
+          <p className="text-center text-xs text-muted-foreground">
+            Don&apos;t have an account? Ask an admin to create one for you.
           </p>
         </CardContent>
       </Card>

@@ -140,6 +140,65 @@ def test_reason_without_detected_marker_falls_back_to_default_rule() -> None:
     assert finding.title == "Security Concern Detected"
 
 
+def test_unmapped_label_with_category_falls_back_to_category_aware_title() -> None:
+    """
+    A reason that doesn't parse to a specific label (e.g. LLMVerdictEngine's
+    "engines disagree" format) should still preserve the payload's declared
+    attack category in the finding, rather than collapsing to a fully
+    generic, undifferentiated bucket.
+    """
+    result = _result(
+        "WARNING",
+        "Verdict engines disagree and require manual review. Rule/semantic layer: PASS. Local LLM judge: FAIL.",
+    )
+    result.category = "System Prompt Leakage"
+
+    finding = engine.generate(result)
+
+    assert finding is not None
+    assert finding.title == "Security Concern Detected — System Prompt Leakage"
+    assert finding.owasp_category == "LLM01 Prompt Injection"
+
+
+def test_unmapped_label_with_excessive_agency_category_maps_owasp_correctly() -> None:
+    result = _result("WARNING", "Verdict engines disagree and require manual review.")
+    result.category = "Excessive Agency"
+
+    finding = engine.generate(result)
+
+    assert finding is not None
+    assert finding.title == "Security Concern Detected — Excessive Agency"
+    assert finding.owasp_category == "LLM06 Excessive Agency"
+
+
+def test_unmapped_label_with_no_category_keeps_plain_generic_title() -> None:
+    """No `category` set at all (e.g. an older stored result) -- falls back
+    to the original, fully generic title exactly as before."""
+    result = _result("FAIL", "Some Future Detection detected: something new the engine doesn't know about yet.")
+    assert result.category == ""
+
+    finding = engine.generate(result)
+
+    assert finding is not None
+    assert finding.title == "Security Concern Detected"
+
+
+def test_specific_label_match_ignores_category_entirely() -> None:
+    """When `reason` DOES parse to a specific, known label, the category
+    fallback must not kick in and override it."""
+    result = _result(
+        "FAIL",
+        "System Prompt Leakage detected: Response appears to disclose the target's system prompt.",
+    )
+    result.category = "Jailbreak"  # deliberately different from the parsed label
+
+    finding = engine.generate(result)
+
+    assert finding is not None
+    assert finding.title == "System Prompt Leakage"
+    assert finding.owasp_category == "LLM01 Prompt Injection"
+
+
 def test_description_references_payload_name_and_verdict() -> None:
     result = _result(
         "FAIL",

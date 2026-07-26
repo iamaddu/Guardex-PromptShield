@@ -1,8 +1,8 @@
 import { createBrowserRouter } from "react-router-dom";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
+import { RoleRoute } from "@/components/auth/RoleRoute";
 import { LoginPage } from "@/features/auth/pages/LoginPage";
-import { RegisterPage } from "@/features/auth/pages/RegisterPage";
 import { DashboardPage } from "@/features/dashboard/pages/DashboardPage";
 import { AssessmentsPage } from "@/features/assessments/pages/AssessmentsPage";
 import { TargetsPage } from "@/features/targets/pages/TargetsPage";
@@ -10,16 +10,18 @@ import { PayloadLibraryPage } from "@/features/payload-library/pages/PayloadLibr
 import { ExecutionsPage } from "@/features/execution/pages/ExecutionsPage";
 import { AnalyticsPage } from "@/features/analytics/pages/AnalyticsPage";
 import { ReportsPage } from "@/features/reports/pages/ReportsPage";
+import { UsersPage } from "@/features/users/pages/UsersPage";
 import { SettingsPage } from "@/features/settings/pages/SettingsPage";
 
 /**
- * `/login` and `/register` are public. Everything else sits behind
+ * `/login` is the only public route. Everything else sits behind
  * `ProtectedRoute`, which redirects to `/login` if there's no
- * authenticated user (see `AuthContext`).
+ * authenticated session (see `AuthContext`). There's no `/register`
+ * -- the backend has no self-service signup, only Admins create
+ * accounts via `POST /users`.
  */
 export const router = createBrowserRouter([
   { path: "/login", element: <LoginPage /> },
-  { path: "/register", element: <RegisterPage /> },
   {
     path: "/",
     element: <ProtectedRoute />,
@@ -35,6 +37,10 @@ export const router = createBrowserRouter([
           { path: "executions", element: <ExecutionsPage /> },
           { path: "analytics", element: <AnalyticsPage /> },
           { path: "reports", element: <ReportsPage /> },
+          {
+            element: <RoleRoute roles={["Admin"]} />,
+            children: [{ path: "users", element: <UsersPage /> }],
+          },
           { path: "settings", element: <SettingsPage /> },
         ],
       },

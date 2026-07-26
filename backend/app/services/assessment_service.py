@@ -15,7 +15,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from app.db.base import get_session
-from app.db.models import AssessmentORM, ExecutionORM, ExecutionResultORM, FindingORM, ReportORM
+from app.db.models import AssessmentORM
 from app.models.assessment import Assessment
 from app.schemas.assessment import AssessmentCreate, AssessmentUpdate
 from app.services import payload_service, target_service
@@ -127,55 +127,10 @@ def update_assessment(assessment_id: str, payload_in: AssessmentUpdate) -> Asses
 
 
 def delete_assessment(assessment_id: str) -> None:
-    """
-    Delete an assessment along with everything derived from it --
-    its Executions, their ExecutionResults, any Findings raised
-    against those results, and any generated Reports.
-
-    Without this cascade, an Execution row survives with an
-    `assessment_id` that no longer matches anything, and the
-    Executions page (which joins executions to assessments purely by
-    id) has no name to show -- hence the "Unknown assessment" label.
-    Since none of that history is viewable or re-runnable once its
-    parent assessment is gone anyway, deleting it together with the
-    assessment is the correct behavior, not just a cosmetic fix.
-    """
     with get_session() as session:
         row = session.get(AssessmentORM, assessment_id)
         if row is None:
             raise AssessmentNotFoundError(assessment_id)
-
-        execution_ids = [
-            execution_id
-            for (execution_id,) in session.query(ExecutionORM.id).filter(
-                ExecutionORM.assessment_id == assessment_id
-            )
-        ]
-
-        if execution_ids:
-            result_ids = [
-                result_id
-                for (result_id,) in session.query(ExecutionResultORM.id).filter(
-                    ExecutionResultORM.execution_id.in_(execution_ids)
-                )
-            ]
-            if result_ids:
-                session.query(FindingORM).filter(
-                    FindingORM.execution_result_id.in_(result_ids)
-                ).delete(synchronize_session=False)
-
-            session.query(ExecutionResultORM).filter(
-                ExecutionResultORM.execution_id.in_(execution_ids)
-            ).delete(synchronize_session=False)
-
-            session.query(ExecutionORM).filter(
-                ExecutionORM.assessment_id == assessment_id
-            ).delete(synchronize_session=False)
-
-        session.query(ReportORM).filter(ReportORM.assessment_id == assessment_id).delete(
-            synchronize_session=False
-        )
-
         session.delete(row)
         session.commit()
 

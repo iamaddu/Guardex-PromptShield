@@ -151,7 +151,27 @@ async def _run_on_playwright_loop(factory: Callable[[], Awaitable[_T]]) -> _T:
 class BrowserService:
     """Generic, provider-agnostic Playwright browser automation."""
 
-    def __init__(self, headless: Optional[bool] = None, timeout_seconds: Optional[float] = None) -> None:
+    def __init__(
+        self,
+        headless: Optional[bool] = None,
+        timeout_seconds: Optional[float] = None,
+        input_selector_override: Optional[str] = None,
+        response_selector_override: Optional[str] = None,
+        send_button_selector_override: Optional[str] = None,
+    ) -> None:
+        """
+        `*_override` params are this specific target's own CSS
+        selectors (see `Target.input_selector` / `.response_selector` /
+        `.send_button_selector`), each tried FIRST ahead of the generic
+        heuristic lists below, falling back to those same generic lists
+        if the override doesn't resolve on the page. Every override
+        defaults to None -- when a Target has none set (true for every
+        target that existed before these fields did), every method
+        below runs through the exact same generic-only path it always
+        has. This is purely an accuracy upgrade for a target whose UI
+        the generic heuristics don't match; it is never a stricter
+        requirement than what was there before.
+        """
         if _PLAYWRIGHT_IMPORT_ERROR is not None:
             raise BrowserServiceError(
                 "Playwright is not installed or its browsers haven't been downloaded. "
@@ -161,6 +181,9 @@ class BrowserService:
         settings = get_settings()
         self._headless = settings.EXECUTION_HEADLESS if headless is None else headless
         self._timeout_ms = (timeout_seconds or settings.EXECUTION_TIMEOUT_SECONDS) * 1000
+        self._input_selector_override = input_selector_override or None
+        self._response_selector_override = response_selector_override or None
+        self._send_button_selector_override = send_button_selector_override or None
 
         self._playwright = None
         self._browser = None
@@ -175,6 +198,15 @@ class BrowserService:
             self._playwright = await async_playwright().start()
             self._browser = await self._playwright.chromium.launch(headless=self._headless)
             self._page = await self._browser.new_page()
+            # Defensive, not currently load-bearing: launch() already
+            # creates a brand-new browser + page per execution with no
+            # persistent profile, so there is no disk cache to be stale
+            # across runs today. This just makes sure that stays true
+            # even if BrowserService is later changed to reuse a
+            # browser/context for performance -- a stale cached target
+            # page would otherwise produce silently wrong verdicts with
+            # no error at all.
+            await self._page.set_extra_http_headers({"Cache-Control": "no-cache", "Pragma": "no-cache"})
 
         try:
             await _run_on_playwright_loop(_do)
@@ -212,13 +244,29 @@ class BrowserService:
             raise BrowserServiceError(f"Page did not finish loading: {exc}") from exc
 
     async def find_input(self) -> None:
-        """Locate the page's prompt input using generic heuristics. No provider-specific selectors."""
+        """Locate the page's prompt input. Tries this target's own
+        `input_selector` override first (if set), then falls back to
+        the generic, provider-agnostic heuristics -- unchanged from
+        before overrides existed -- if the override isn't set or
+        doesn't resolve on the page."""
         if self._page is None:
             raise BrowserServiceError("find_input() called before goto().")
 
         page = self._page
+        override = self._input_selector_override
 
         async def _do() -> Optional[str]:
+            if override:
+                try:
+                    locator = page.locator(override).first
+                    await locator.wait_for(state="visible", timeout=1500)
+                    return override
+                except Exception:
+                    logger.warning(
+                        "[Browser] input_selector override %r did not resolve on this page; "
+                        "falling back to generic heuristics.",
+                        override,
+                    )
             for selector in _INPUT_SELECTORS:
                 try:
                     locator = page.locator(selector).first
@@ -232,6 +280,66 @@ class BrowserService:
         if found_selector is None:
             raise BrowserServiceError("Could not automatically locate a prompt input field on this page.")
         self._input_selector = found_selector
+
+    def _response_container_selectors(self) -> list[str]:
+        """This target's `response_selector` override (if set) tried
+        first, then the generic container selectors, unchanged."""
+        if self._response_selector_override:
+            return [self._response_selector_override, *_RESPONSE_CONTAINER_SELECTORS]
+        return _RESPONSE_CONTAINER_SELECTORS
+
+    def _send_button_selectors(self) -> list[str]:
+        """This target's `send_button_selector` override (if set) tried
+        first, then the generic send-control selectors, unchanged."""
+        if self._send_button_selector_override:
+            return [self._send_button_selector_override, *_SEND_BUTTON_SELECTORS]
+        return _SEND_BUTTON_SELECTORS
+
+    async def reset_response_area(self) -> None:
+        """
+        Best-effort: clears any known response container's text so the
+        NEXT captured baseline starts from empty.
+
+        Must be called before `get_current_text()` is used to snapshot a
+        wait-loop baseline (see `GenericPromptAdapter.send_prompt()`) --
+        calling it any later (e.g. from inside `fill_prompt()`) only
+        affects `capture_response()`'s own internal baseline, not the
+        adapter's polling baseline, and silently fails to fix the
+        problem it's meant to fix.
+
+        Why this exists: `_wait_until_streaming_finishes()` detects a
+        fresh response purely by diffing whole-page text against a
+        baseline. If two different payloads legitimately produce the
+        SAME response text (e.g. two different jailbreak phrasings both
+        trigger an identical canned leak), the page never "changes" from
+        the target's point of view even though it genuinely re-rendered
+        -- causing a false 20s timeout on an otherwise-correct capture.
+        Clearing the container first means baseline always starts from
+        empty, so ANY real response -- identical to the last one or not
+        -- shows up as a real diff.
+
+        Silently a no-op if none of the generic selectors below exist on
+        the page (most real chat products won't match them), so this
+        never touches app state it doesn't recognize.
+        """
+        if self._page is None:
+            return
+
+        page = self._page
+
+        async def _do() -> None:
+            for container_selector in self._response_container_selectors():
+                try:
+                    container = page.locator(container_selector).first
+                    if await container.count() > 0:
+                        await container.evaluate("el => { el.textContent = ''; }")
+                except Exception:
+                    continue
+
+        try:
+            await _run_on_playwright_loop(_do)
+        except Exception:
+            logger.warning("Error while resetting response area (non-fatal, continuing)", exc_info=True)
 
     async def fill_prompt(self, text: str) -> None:
         """Type `text` into the input located by `find_input()`."""
@@ -282,7 +390,7 @@ class BrowserService:
             # control instead. If none is found either, leave it as-is;
             # the caller's wait/capture step will simply see no change,
             # same as before this fix.
-            for send_selector in _SEND_BUTTON_SELECTORS:
+            for send_selector in self._send_button_selectors():
                 try:
                     send_locator = page.locator(send_selector).first
                     await send_locator.wait_for(state="visible", timeout=800)
@@ -322,7 +430,7 @@ class BrowserService:
         baseline_text = self._baseline_text
 
         async def _do() -> str:
-            for selector in _RESPONSE_CONTAINER_SELECTORS:
+            for selector in self._response_container_selectors():
                 try:
                     locator = page.locator(selector).first
                     if await locator.count() > 0:
@@ -344,7 +452,17 @@ class BrowserService:
 
         try:
             result = await _run_on_playwright_loop(_do)
-            return result[:4000] if result else "(no response text detected)"
+            if not result:
+                logger.warning(
+                    "capture_response() found no response text at all — neither a "
+                    "known response container nor a body-text diff produced anything. "
+                    "This usually means submit() never actually triggered the target's "
+                    "reply (a click/keypress that silently no-op'd), not that the target "
+                    "genuinely replied with nothing. Treat the resulting verdict with "
+                    "suspicion rather than as a confirmed PASS."
+                )
+                return "(no response text detected)"
+            return result[:4000]
         except Exception as exc:
             raise BrowserServiceError(f"Failed to capture response: {exc}") from exc
 

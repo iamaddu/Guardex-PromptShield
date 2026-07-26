@@ -8,6 +8,12 @@ export interface Target {
   chatbot_url: string;
   auth_required: boolean;
   status: TargetStatus;
+  /** CSS selector override for the chat input. Unset = generic heuristic. */
+  input_selector?: string | null;
+  /** CSS selector override for the response container. Unset = generic heuristic. */
+  response_selector?: string | null;
+  /** CSS selector override for the send button. Unset = generic heuristic. */
+  send_button_selector?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -24,6 +30,9 @@ export interface TargetCreateInput {
   chatbot_url: string;
   auth_required: boolean;
   status: TargetStatus;
+  input_selector?: string | null;
+  response_selector?: string | null;
+  send_button_selector?: string | null;
 }
 
 /** Payload for updating a target. All fields optional (partial update). */

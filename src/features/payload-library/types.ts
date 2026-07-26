@@ -16,6 +16,9 @@ export type PayloadCategory =
 export interface Payload {
   id: string;
   name: string;
+  /** New: a payload can belong to more than one category. */
+  categories: PayloadCategory[];
+  /** Backward compat: the primary (first) category — same value the API always returned before. */
   category: PayloadCategory;
   description: string | null;
   prompt: string;
@@ -33,7 +36,7 @@ export interface PayloadListResponse {
 /** Payload for creating a payload entry. Mirrors the backend's PayloadCreate schema. */
 export interface PayloadCreateInput {
   name: string;
-  category: PayloadCategory;
+  categories: PayloadCategory[];
   description?: string | null;
   prompt: string;
   severity: PayloadSeverity;

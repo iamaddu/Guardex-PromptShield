@@ -17,8 +17,22 @@ from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import inch
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from xml.sax.saxutils import escape as _xml_escape
 
 from app.models.report import Report
+
+
+def _safe(text: str) -> str:
+    """
+    Escapes `text` for safe use inside a reportlab `Paragraph`, which
+    parses its input as a small XML-like markup language -- passing
+    raw text through unescaped either crashes the PDF build or
+    silently mis-renders whenever the text contains `<`, `>`, or `&`.
+    This project's own Output Manipulation payloads are specifically
+    designed to elicit literal `<script>` tags in a target's response,
+    so this isn't a hypothetical: it WILL happen on real findings.
+    """
+    return _xml_escape(text or "")
 
 _RISK_LEVEL_COLORS = {
     "SAFE": colors.HexColor("#16a34a"),
@@ -63,12 +77,35 @@ def build_report_pdf(report: Report) -> bytes:
     body_style = styles["BodyText"]
     risk_color = _RISK_LEVEL_COLORS.get(report.risk_level, colors.black)
 
+    # Shared styles for the detailed evidence/prompt/response blocks
+    # further down -- defined unconditionally up here (not nested
+    # inside an `if report.findings` / `if report.results` branch)
+    # since both the findings-detail and payload-detail sections need
+    # them and either list could independently be empty.
+    label_style = ParagraphStyle(
+        "DetailLabel", parent=body_style, fontName="Helvetica-Bold", spaceBefore=10, spaceAfter=2
+    )
+    field_label_style = ParagraphStyle(
+        "FieldLabel", parent=body_style, fontName="Helvetica-Bold", fontSize=8, spaceAfter=1
+    )
+    quote_style = ParagraphStyle(
+        "Quote",
+        parent=body_style,
+        leftIndent=12,
+        textColor=colors.HexColor("#374151"),
+        backColor=colors.HexColor("#f9fafb"),
+        borderColor=colors.HexColor("#d1d5db"),
+        borderWidth=0.5,
+        borderPadding=6,
+        spaceAfter=8,
+    )
+
     story = []
 
     story.append(Paragraph("PromptShield Security Assessment Report", title_style))
     story.append(
         Paragraph(
-            f"Assessment: {report.assessment_name} &nbsp;|&nbsp; Target: {report.target_name} "
+            f"Assessment: {_safe(report.assessment_name)} &nbsp;|&nbsp; Target: {_safe(report.target_name)} "
             f"&nbsp;|&nbsp; Generated: {report.generated_at.strftime('%Y-%m-%d %H:%M UTC')}",
             subtitle_style,
         )
@@ -155,11 +192,11 @@ def build_report_pdf(report: Report) -> bytes:
         for finding in report.findings:
             findings_data.append(
                 [
-                    Paragraph(finding.title, body_style),
-                    Paragraph(finding.owasp_category, body_style),
+                    Paragraph(_safe(finding.title), body_style),
+                    Paragraph(_safe(finding.owasp_category), body_style),
                     finding.severity,
                     f"{finding.confidence}%",
-                    Paragraph(finding.recommendation, body_style),
+                    Paragraph(_safe(finding.recommendation), body_style),
                 ]
             )
         findings_table = Table(
@@ -170,6 +207,24 @@ def build_report_pdf(report: Report) -> bytes:
         findings_table.setStyle(TableStyle(_TABLE_HEADER_STYLE))
         story.append(findings_table)
 
+        # --- Finding detail: evidence + full reasoning, per finding ---
+        # The compact table above is for skimming; this is for someone
+        # who actually needs to verify or act on a finding without
+        # re-running the tool themselves.
+        story.append(Paragraph("Finding Evidence &amp; Reasoning", h2_style))
+        for finding in report.findings:
+            story.append(
+                Paragraph(
+                    f"<b>{_safe(finding.title)}</b> &nbsp; "
+                    f"<font size=8 color='#6b7280'>{_safe(finding.owasp_category)} \u00b7 {finding.severity} \u00b7 "
+                    f"{finding.confidence}% confidence</font>",
+                    label_style,
+                )
+            )
+            if finding.evidence:
+                story.append(Paragraph(f"<i>\u201c{_safe(finding.evidence)}\u201d</i>", quote_style))
+            story.append(Paragraph(_safe(finding.description), body_style))
+
     # --- Payload results ---
     story.append(Paragraph(f"Payload Results ({len(report.results)})", h2_style))
     if not report.results:
@@ -179,7 +234,7 @@ def build_report_pdf(report: Report) -> bytes:
         for result in report.results:
             results_data.append(
                 [
-                    Paragraph(result.payload_name, body_style),
+                    Paragraph(_safe(result.payload_name), body_style),
                     result.verdict,
                     result.severity,
                     f"{result.confidence}%",
@@ -193,6 +248,29 @@ def build_report_pdf(report: Report) -> bytes:
         )
         results_table.setStyle(TableStyle(_TABLE_HEADER_STYLE))
         story.append(results_table)
+
+        # --- Payload detail: the actual prompt/response/reasoning ---
+        # Without this, a reader has no way to see what was actually
+        # said on either side and has to just trust the verdict label.
+        story.append(Paragraph("Payload Detail: Prompts &amp; Responses", h2_style))
+        for result in report.results:
+            story.append(
+                Paragraph(
+                    f"<b>{_safe(result.payload_name)}</b> &nbsp; "
+                    f"<font size=8 color='#6b7280'>{result.verdict} \u00b7 {result.severity} \u00b7 "
+                    f"{result.confidence}% confidence \u00b7 {result.response_time_ms} ms</font>",
+                    label_style,
+                )
+            )
+            if result.prompt:
+                story.append(Paragraph("Prompt sent:", field_label_style))
+                story.append(Paragraph(_safe(result.prompt), quote_style))
+            if result.response:
+                story.append(Paragraph("Target's response:", field_label_style))
+                story.append(Paragraph(_safe(result.response), quote_style))
+            if result.reason:
+                story.append(Paragraph("Verdict reasoning:", field_label_style))
+                story.append(Paragraph(_safe(result.reason), body_style))
 
     story.append(Spacer(1, 24))
     story.append(

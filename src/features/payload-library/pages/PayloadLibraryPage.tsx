@@ -32,7 +32,7 @@ export function PayloadLibraryPage() {
   const filteredPayloads = useMemo(() => {
     const search = filters.search.trim().toLowerCase();
     return payloads.filter((payload) => {
-      if (filters.category !== "all" && payload.category !== filters.category) return false;
+      if (filters.category !== "all" && !payload.categories.includes(filters.category)) return false;
       if (filters.severity !== "all" && payload.severity !== filters.severity) return false;
       if (search) {
         const haystack = [payload.name, payload.prompt, payload.description ?? "", ...payload.tags]

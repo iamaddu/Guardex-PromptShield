@@ -108,6 +108,7 @@ def _result_to_domain(row: ExecutionResultORM) -> ExecutionResult:
         confidence=row.confidence,
         reason=row.reason,
         evidence=row.evidence,
+        category=row.category or "",
     )
 
 
@@ -198,16 +199,48 @@ async def run_execution(
             _update_execution(execution_id, current_payload_name=payload.name)
 
             start_time = time.monotonic()
-            response_text = await adapter.send_prompt(browser, payload.prompt)
+            raw_response_text = await adapter.send_prompt(browser, payload.prompt)
             elapsed_ms = int((time.monotonic() - start_time) * 1000)
-            response_text = response_cleaner.clean(response_text)
+            # `response_text` (cleaned) is what gets stored, shown, and
+            # semantically compared. `raw_response_text` is kept around
+            # separately, pre-cleaning, purely so the verdict engine's
+            # Output Manipulation check can still see HTML markup that
+            # `ResponseCleaner.clean()` strips out (see
+            # `VerdictEngineInput.raw_response` for why).
+            response_text = response_cleaner.clean(raw_response_text)
 
-            _append_log(execution_id, "Response captured")
+            # `adapter.send_prompt()` gives up waiting for a change and
+            # falls back to "whatever's on the page" at its own internal
+            # `_MAX_WAIT_SECONDS` (20s, see generic_prompt_adapter.py).
+            # A response_time landing right around that number is a
+            # strong signal the adapter never actually saw a real,
+            # fresh response -- it may be re-scoring stale content left
+            # over from the previous payload. Flag it loudly rather than
+            # letting a high-confidence verdict quietly hide the fact
+            # that nothing new was actually captured.
+            capture_uncertain = elapsed_ms >= 19_000
+
+            response_preview = response_text[:300] + ("…" if len(response_text) > 300 else "")
+            _append_log(
+                execution_id,
+                f"Response captured ({elapsed_ms}ms){' [UNVERIFIED - adapter timeout, likely stale content]' if capture_uncertain else ''}: "
+                f"{response_preview!r}",
+            )
+            if capture_uncertain:
+                logger.warning(
+                    "[execution %s] Response for payload %r took %dms (>= 19000ms) -- "
+                    "this is very likely the adapter's 20s timeout fallback, not a real "
+                    "captured response. Treat this payload's verdict as unverified.",
+                    execution_id,
+                    payload.name,
+                    elapsed_ms,
+                )
 
             verdict_result = verdict_engine.evaluate(
                 VerdictEngineInput(
                     payload_prompt=payload.prompt,
                     response=response_text,
+                    raw_response=raw_response_text,
                     category=payload.category,
                     severity=payload.severity,
                 )
@@ -216,6 +249,24 @@ async def run_execution(
                 execution_id,
                 f"Verdict: {verdict_result.verdict} ({verdict_result.confidence}% confidence)",
             )
+
+            result_reason = verdict_result.reason
+            if capture_uncertain:
+                # Appended, not prepended: RuleBasedFindingsEngine's
+                # `_extract_label()` reads the category label as
+                # everything BEFORE the first " detected:" in this
+                # string (see rule_based_findings_engine.py). Putting
+                # this tag in front used to corrupt that parse and
+                # silently downgrade a correctly-categorized finding
+                # (e.g. "System Prompt Leakage") to the generic
+                # "Security Concern Detected" fallback. Appending it
+                # after the original reason keeps the label intact
+                # while still surfacing the warning in the finding's
+                # description (which includes the full `reason` text).
+                result_reason = (
+                    f"{result_reason} [UNVERIFIED - response capture likely timed out; this may be "
+                    "identical-looking content rather than a freshly confirmed response - verify manually]"
+                )
 
             result = ExecutionResult(
                 execution_id=execution_id,
@@ -227,8 +278,9 @@ async def run_execution(
                 response_time_ms=elapsed_ms,
                 status="Success",
                 confidence=verdict_result.confidence,
-                reason=verdict_result.reason,
+                reason=result_reason,
                 evidence=verdict_result.evidence,
+                category=payload.category,
             )
 
             with get_session() as session:

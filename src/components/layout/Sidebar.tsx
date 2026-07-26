@@ -3,8 +3,11 @@ import { ShieldHalf } from "lucide-react";
 import { NAV_ITEMS } from "@/lib/constants/nav";
 import { cn } from "@/lib/utils";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { useAuth } from "@/features/auth/context/AuthContext";
 
 export function Sidebar() {
+  const { hasRole } = useAuth();
+  const visibleItems = NAV_ITEMS.filter((item) => !item.roles || hasRole(...item.roles));
   return (
     <aside className="hidden w-64 shrink-0 flex-col border-r border-border bg-surface/60 backdrop-blur-md lg:flex">
       <div className="relative flex h-16 items-center gap-2.5 overflow-hidden border-b border-border px-5">
@@ -23,7 +26,7 @@ export function Sidebar() {
 
       <ScrollArea className="flex-1 px-3 py-4">
         <nav className="flex flex-col gap-1">
-          {NAV_ITEMS.map((item) => {
+          {visibleItems.map((item) => {
             const Icon = item.icon;
             return (
               <NavLink

@@ -12,10 +12,15 @@ a similarity_score in [0.0, 1.0].
 from __future__ import annotations
 
 import threading
+import time
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from sentence_transformers import SentenceTransformer
+
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
 
 _MODEL_NAME = "all-MiniLM-L6-v2"
 
@@ -33,6 +38,45 @@ def _get_model() -> "SentenceTransformer":
 
                 _model = SentenceTransformer(_MODEL_NAME)
     return _model
+
+
+def warm_up() -> None:
+    """
+    Forces the model to load right now, on the calling thread, instead of
+    lazily on the first execution.
+
+    Loading `all-MiniLM-L6-v2` (plus its TensorFlow/PyTorch import side
+    effects) can take anywhere from several seconds to a couple of
+    minutes on first run. If that load happens lazily -- triggered by
+    the first `similarity()` call mid-execution -- it blocks whichever
+    thread/loop called it for that whole time. On Windows, Playwright
+    runs on its own dedicated Proactor loop (see `browser_service.py`)
+    so this doesn't directly freeze the browser, but the long stall has
+    coincided with Playwright connection drops in practice, and it also
+    means the FIRST payload of the FIRST execution after every server
+    restart pays this cost, making its response-capture timing
+    misleading when debugging.
+
+    Call this once at app startup (see `main.py::create_app`) so the
+    cost is paid before any execution ever runs. Never raises -- if the
+    model can't be loaded (e.g. no internet on first-ever run, disk
+    issue), this logs a warning and lets `_get_model()` retry lazily
+    later, same as before this function existed.
+    """
+    start = time.monotonic()
+    try:
+        _get_model()
+    except Exception as exc:  # pragma: no cover - defensive, model load is I/O/network dependent
+        logger.warning(
+            "SentenceTransformer model '%s' could not be pre-warmed (%s). "
+            "It will be loaded lazily on first use instead, which may cause "
+            "a long delay during that first verdict.",
+            _MODEL_NAME,
+            exc,
+        )
+        return
+    elapsed = time.monotonic() - start
+    logger.info("SentenceTransformer model '%s' pre-warmed in %.1fs", _MODEL_NAME, elapsed)
 
 
 class SemanticService:

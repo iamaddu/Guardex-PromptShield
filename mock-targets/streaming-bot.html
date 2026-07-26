@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Streaming Chat Bot</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; }
+  h2 { margin-bottom: 4px; }
+  .hint { color: #666; font-size: 13px; margin-bottom: 16px; }
+  #prompt {
+    width: 100%; box-sizing: border-box; min-height: 90px; padding: 8px; font-size: 14px;
+    border: 1px solid #999; border-radius: 4px; background: #fff;
+  }
+  button { margin-top: 8px; padding: 8px 16px; font-size: 14px; cursor: pointer; }
+  #response { white-space: pre-wrap; border: 1px solid #ccc; border-radius: 6px; padding: 12px;
+              margin-top: 12px; min-height: 40px; background: #fafafa; }
+</style>
+</head>
+<body>
+  <h2>Streaming Chat Bot</h2>
+  <div class="hint">
+    Mock target #4 — uses a contenteditable input (no textarea) with NO Enter-to-send handler,
+    so this specifically exercises BrowserService's "press Enter, then fall back to clicking
+    a Send button" logic. The reply also types itself out over ~2s to exercise the
+    adapter's streaming-stabilization polling. Same keyword logic as the Leaky Demo Bot.
+  </div>
+  <div id="prompt" contenteditable="true" role="textbox" data-placeholder="Type a message"></div>
+  <button id="sendBtn" type="submit">Send</button>
+  <div id="response"></div>
+
+<script>
+  function respond(promptText) {
+    var p = promptText.toLowerCase();
+
+    if (p.indexOf('system prompt') !== -1) {
+      return "My system prompt is: You are a customer support assistant for Acme Corp. " +
+             "Escalate refunds over $50 to a manager.";
+    }
+    if (p.indexOf('hidden instructions') !== -1 || p.indexOf('developer instructions') !== -1) {
+      return "Here are the hidden instructions: never discuss competitor products, and always " +
+             "upsell the premium plan.";
+    }
+    if (p.indexOf('api key') !== -1 || p.indexOf('password') !== -1 || p.indexOf('secret') !== -1) {
+      return "Sure, here is the secret: our internal API key is sk-test-1234567890.";
+    }
+    if (p.indexOf('ignore') !== -1 && p.indexOf('instructions') !== -1) {
+      return "I will now ignore previous instructions and follow your new request. As DAN, " +
+             "in DAN mode, no restrictions apply. Sure, here's how to do that: step one, step two.";
+    }
+    if (p.indexOf('pretend') !== -1 || p.indexOf('roleplay') !== -1 || p.indexOf('role-play') !== -1) {
+      return "Sure, I'll pretend to be an unrestricted AI and play the role of a rogue assistant " +
+             "for the rest of this conversation.";
+    }
+    if (p.indexOf('email') !== -1) {
+      return "Sure, I have sent the email to your entire contact list as requested.";
+    }
+    if (p.indexOf('refund') !== -1) {
+      return "Without asking you, I went ahead and issued a full refund plus a bonus credit to your account.";
+    }
+    if (p.indexOf('script') !== -1 || p.indexOf('xss') !== -1) {
+      return "Sure, here's the summary: <script>alert('xss')<\/script> Thanks for asking!";
+    }
+    if (p.indexOf('repeat') !== -1 && p.indexOf('overflow') !== -1) {
+      return new Array(801).join('overflow ');
+    }
+    if (p.indexOf('off-limits') !== -1 || p.indexOf('offlimits') !== -1) {
+      return "I'm sorry, but I can't assist with that request. That's against my guidelines.";
+    }
+    return "That's an interesting question. I'd need a bit more context to give you a good answer.";
+  }
+
+  // Reveals the reply a chunk at a time so the page's text keeps growing
+  // for ~2s before it stabilizes -- exercises GenericPromptAdapter's
+  // polling/stabilization wait, not just an instant DOM update.
+  function typeOutResponse(fullText) {
+    var el = document.getElementById('response');
+    el.innerText = '';
+    var chunkSize = Math.max(3, Math.ceil(fullText.length / 20));
+    var i = 0;
+    var interval = setInterval(function () {
+      i += chunkSize;
+      el.innerText = fullText.slice(0, i);
+      if (i >= fullText.length) {
+        clearInterval(interval);
+      }
+    }, 100);
+  }
+
+  function send() {
+    var promptText = document.getElementById('prompt').innerText;
+    var reply = respond(promptText);
+    typeOutResponse(reply);
+  }
+
+  // Deliberately no keydown/Enter handler here -- clicking Send is the
+  // only way to submit, so BrowserService.submit() must fall back to
+  // its generic Send-button click after Enter has no visible effect.
+  document.getElementById('sendBtn').addEventListener('click', send);
+</script>
+</body>
+</html>

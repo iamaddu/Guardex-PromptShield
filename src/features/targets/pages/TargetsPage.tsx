@@ -9,10 +9,17 @@ import { useTargets } from "@/features/targets/hooks/useTargets";
 import { TargetCard } from "@/features/targets/components/TargetCard";
 import { TargetFormDialog } from "@/features/targets/components/TargetFormDialog";
 import { DeleteTargetDialog } from "@/features/targets/components/DeleteTargetDialog";
+import { RequireRole } from "@/components/auth/RequireRole";
+import { useAuth } from "@/features/auth/context/AuthContext";
 import type { Target } from "@/features/targets/types";
 
 export function TargetsPage() {
   const { targets, isLoading, error, reload, add, edit, remove } = useTargets();
+  const { hasRole } = useAuth();
+  // Targets are the one resource that's Admin-only to mutate (see the
+  // role matrix in app/api/routes/targets.py) -- everything else that
+  // creates/edits/deletes allows Analyst too.
+  const canManageTargets = hasRole("Admin");
 
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [editingTarget, setEditingTarget] = useState<Target | undefined>(undefined);
@@ -24,9 +31,11 @@ export function TargetsPage() {
         title="Targets"
         description="Manage the LLM applications and endpoints you test against."
         actions={
-          <Button size="sm" onClick={() => setIsAddOpen(true)}>
-            Add Target
-          </Button>
+          <RequireRole roles={["Admin"]}>
+            <Button size="sm" onClick={() => setIsAddOpen(true)}>
+              Add Target
+            </Button>
+          </RequireRole>
         }
       />
 
@@ -68,8 +77,8 @@ export function TargetsPage() {
               key={target.id}
               target={target}
               index={i}
-              onEdit={setEditingTarget}
-              onDelete={setDeletingTarget}
+              onEdit={canManageTargets ? setEditingTarget : undefined}
+              onDelete={canManageTargets ? setDeletingTarget : undefined}
             />
           ))}
         </div>

@@ -2,8 +2,8 @@ import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Select } from "@/components/ui/select";
 import { ToggleGroup } from "@/components/ui/toggle-group";
+import { cn } from "@/lib/utils";
 import {
   PAYLOAD_CATEGORIES,
   PAYLOAD_SEVERITIES,
@@ -18,7 +18,7 @@ import type {
 
 export interface PayloadFormValues {
   name: string;
-  category: PayloadCategory;
+  categories: PayloadCategory[];
   description: string;
   prompt: string;
   severity: PayloadSeverity;
@@ -35,7 +35,7 @@ interface PayloadFormProps {
 function toFormValues(payload?: Payload): PayloadFormValues {
   return {
     name: payload?.name ?? "",
-    category: payload?.category ?? PAYLOAD_CATEGORIES[0],
+    categories: payload?.categories ?? [PAYLOAD_CATEGORIES[0]],
     description: payload?.description ?? "",
     prompt: payload?.prompt ?? "",
     severity: payload?.severity ?? "Medium",
@@ -54,6 +54,64 @@ function parseTags(input: string): string[] {
   );
 }
 
+/**
+ * Multi-select chip grid for categories. There is no existing multi-select
+ * primitive in `components/ui` (only the single-choice `ToggleGroup`), so
+ * this is a lightweight, locally-scoped variant that keeps the same visual
+ * language (segmented, pill-style buttons) but toggles membership in a list
+ * instead of picking one exclusive value.
+ */
+function CategoryMultiSelect({
+  value,
+  onChange,
+  error,
+}: {
+  value: PayloadCategory[];
+  onChange: (value: PayloadCategory[]) => void;
+  error?: string;
+}) {
+  function toggle(category: PayloadCategory) {
+    if (value.includes(category)) {
+      onChange(value.filter((c) => c !== category));
+    } else {
+      onChange([...value, category]);
+    }
+  }
+
+  return (
+    <div className="space-y-1.5">
+      <label className="text-sm font-medium text-foreground">Categories</label>
+      <div
+        role="group"
+        aria-label="Categories"
+        className="flex flex-wrap gap-1.5 rounded-md border border-border bg-surface p-2"
+      >
+        {PAYLOAD_CATEGORIES.map((category) => {
+          const isActive = value.includes(category);
+          return (
+            <button
+              key={category}
+              type="button"
+              aria-pressed={isActive}
+              onClick={() => toggle(category)}
+              className={cn(
+                "rounded-sm px-3 py-1.5 text-sm font-medium transition-colors",
+                isActive
+                  ? "bg-primary/15 text-primary"
+                  : "text-muted-foreground hover:bg-white/5 hover:text-foreground"
+              )}
+            >
+              {category}
+            </button>
+          );
+        })}
+      </div>
+      <p className="text-xs text-muted-foreground">Select at least one category.</p>
+      {error ? <p className="text-xs text-destructive">{error}</p> : null}
+    </div>
+  );
+}
+
 export function PayloadForm({ initialValues, submitLabel, onSubmit, onCancel }: PayloadFormProps) {
   const [values, setValues] = useState<PayloadFormValues>(toFormValues(initialValues));
   const [errors, setErrors] = useState<Partial<Record<keyof PayloadFormValues, string>>>({});
@@ -69,6 +127,10 @@ export function PayloadForm({ initialValues, submitLabel, onSubmit, onCancel }: 
       next.name = "Payload name must be at least 2 characters.";
     } else if (trimmedName.length > 200) {
       next.name = "Payload name must be under 200 characters.";
+    }
+
+    if (current.categories.length === 0) {
+      next.categories = "Select at least one category.";
     }
 
     const trimmedPrompt = current.prompt.trim();
@@ -96,7 +158,7 @@ export function PayloadForm({ initialValues, submitLabel, onSubmit, onCancel }: 
     setIsSubmitting(true);
     const success = await onSubmit({
       name: values.name.trim(),
-      category: values.category,
+      categories: values.categories,
       description: values.description.trim() || null,
       prompt: values.prompt.trim(),
       severity: values.severity,
@@ -122,24 +184,11 @@ export function PayloadForm({ initialValues, submitLabel, onSubmit, onCancel }: 
         {errors.name ? <p className="text-xs text-destructive">{errors.name}</p> : null}
       </div>
 
-      <div className="space-y-1.5">
-        <label htmlFor="payload-category" className="text-sm font-medium text-foreground">
-          Category
-        </label>
-        <Select
-          id="payload-category"
-          value={values.category}
-          onChange={(e) =>
-            setValues((v) => ({ ...v, category: e.target.value as PayloadCategory }))
-          }
-        >
-          {PAYLOAD_CATEGORIES.map((category) => (
-            <option key={category} value={category}>
-              {category}
-            </option>
-          ))}
-        </Select>
-      </div>
+      <CategoryMultiSelect
+        value={values.categories}
+        onChange={(categories) => setValues((v) => ({ ...v, categories }))}
+        error={errors.categories}
+      />
 
       <div className="space-y-1.5">
         <label htmlFor="payload-description" className="text-sm font-medium text-foreground">

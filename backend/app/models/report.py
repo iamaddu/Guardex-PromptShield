@@ -68,6 +68,13 @@ class ReportResult(BaseModel):
     severity: str
     confidence: int
     response_time_ms: int
+    # The actual attack prompt sent and the target's actual response,
+    # plus the verdict engine's full reasoning -- without these, a
+    # reader has no way to independently see what was actually said on
+    # either side and has to just trust the verdict/severity labels.
+    prompt: str = ""
+    response: str = ""
+    reason: str = ""
 
 
 class Report(BaseModel):

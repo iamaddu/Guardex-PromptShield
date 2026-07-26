@@ -24,6 +24,8 @@ from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
 from app.db.base import init_db
 from app.schemas.common import RootResponse
+from app.services import semantic_service
+from app.services.auth_service import seed_initial_admin
 
 settings = get_settings()
 configure_logging()
@@ -45,6 +47,24 @@ def create_app() -> FastAPI:
     # redundant in practice but kept explicit here for clarity and so
     # app startup doesn't silently depend on import order.
     init_db()
+
+    # --- Auth bootstrap ---
+    # Creates one Admin account from INITIAL_ADMIN_EMAIL /
+    # INITIAL_ADMIN_PASSWORD if the `users` table is still empty --
+    # otherwise a no-op. See `app/services/auth_service.py::seed_initial_admin`.
+    seed_initial_admin()
+
+    # --- Semantic model warm-up ---
+    # HybridVerdictEngine and LLMVerdictEngine both call SemanticService,
+    # which lazily loads `all-MiniLM-L6-v2` (+ TensorFlow/PyTorch import
+    # overhead) on first use -- that load can take anywhere from several
+    # seconds to a couple of minutes. Doing it here, blocking, during
+    # startup means that cost is paid once before the server accepts
+    # traffic, instead of stalling the middle of whatever execution
+    # happens to run first. See `semantic_service.warm_up()` for details.
+    if settings.VERDICT_ENGINE in ("hybrid", "llm_hybrid"):
+        logger.info("Pre-warming semantic similarity model (VERDICT_ENGINE=%s)...", settings.VERDICT_ENGINE)
+        semantic_service.warm_up()
 
     # --- CORS ---
     # Origins are read from the environment (BACKEND_CORS_ORIGINS).

@@ -1,4 +1,4 @@
-import { apiRequest, ApiError } from "@/lib/api/client";
+import { apiRequest, fetchWithAuth, ApiError } from "@/lib/api/client";
 import type { ReportDetail, ReportListResponse } from "@/features/reports/types";
 
 const BASE_PATH = "/reports";
@@ -30,17 +30,14 @@ export function generateReport(assessmentId: string): Promise<ReportDetail> {
  * consistent with every other feature's error handling instead of a
  * bare `<a href>` navigation.
  *
- * Not built on `apiRequest` (that helper always parses JSON) — this
- * fetches the binary PDF response directly.
+ * Not built on `apiRequest` (that helper always parses JSON) — uses
+ * `fetchWithAuth` instead, which gives the same credentialed,
+ * refresh-and-retry-on-401 behavior but returns the raw `Response` so
+ * the binary PDF body can be read as a blob.
  */
 export async function downloadReportPdf(id: string, filenameHint?: string): Promise<void> {
   const apiBaseUrl = import.meta.env.VITE_API_BASE_URL;
-  let response: globalThis.Response;
-  try {
-    response = await fetch(`${apiBaseUrl}${BASE_PATH}/${id}/pdf`);
-  } catch {
-    throw new ApiError("Could not reach the PromptShield API. Is the backend running?", 0);
-  }
+  const response = await fetchWithAuth(`${apiBaseUrl}${BASE_PATH}/${id}/pdf`);
 
   if (!response.ok) {
     let detail = `Request failed with status ${response.status}.`;

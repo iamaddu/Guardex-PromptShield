@@ -8,7 +8,9 @@ memory only for now — see `app/services/target_service.py`.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
+
+from app.api.deps import get_current_user, require_role
 from app.core.logging import get_logger
 from app.schemas.target import (
     TargetCreate,
@@ -21,7 +23,7 @@ from app.services.target_service import TargetNotFoundError
 
 logger = get_logger(__name__)
 
-router = APIRouter(prefix="/targets", tags=["Targets"])
+router = APIRouter(prefix="/targets", tags=["Targets"], dependencies=[Depends(get_current_user)])
 
 
 @router.get(
@@ -40,6 +42,7 @@ def get_targets() -> TargetListResponse:
     response_model=TargetRead,
     status_code=status.HTTP_201_CREATED,
     summary="Register a new target",
+    dependencies=[Depends(require_role("Admin"))],
 )
 def create_target(payload: TargetCreate) -> TargetRead:
     target = target_service.create_target(payload)
@@ -51,6 +54,7 @@ def create_target(payload: TargetCreate) -> TargetRead:
     "/{target_id}",
     response_model=TargetRead,
     summary="Update an existing target",
+    dependencies=[Depends(require_role("Admin"))],
 )
 def update_target(target_id: str, payload: TargetUpdate) -> TargetRead:
     try:
@@ -66,6 +70,7 @@ def update_target(target_id: str, payload: TargetUpdate) -> TargetRead:
     status_code=status.HTTP_204_NO_CONTENT,
     response_model=None,
     summary="Delete a target",
+    dependencies=[Depends(require_role("Admin"))],
 )
 def delete_target(target_id: str) -> None:
     try:

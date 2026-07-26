@@ -8,7 +8,8 @@ Data lives in memory only for now — see `app/services/payload_service.py`.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
+from app.api.deps import get_current_user, require_role
 from app.core.logging import get_logger
 from app.schemas.payload import (
     PayloadCreate,
@@ -21,7 +22,7 @@ from app.services.payload_service import PayloadNotFoundError
 
 logger = get_logger(__name__)
 
-router = APIRouter(prefix="/payloads", tags=["Payload Library"])
+router = APIRouter(prefix="/payloads", tags=["Payload Library"], dependencies=[Depends(get_current_user)])
 
 
 @router.get(
@@ -40,6 +41,7 @@ def get_payloads() -> PayloadListResponse:
     response_model=PayloadRead,
     status_code=status.HTTP_201_CREATED,
     summary="Add a new payload",
+    dependencies=[Depends(require_role("Admin", "Analyst"))],
 )
 def create_payload(payload: PayloadCreate) -> PayloadRead:
     record = payload_service.create_payload(payload)
@@ -51,6 +53,7 @@ def create_payload(payload: PayloadCreate) -> PayloadRead:
     "/{payload_id}",
     response_model=PayloadRead,
     summary="Update an existing payload",
+    dependencies=[Depends(require_role("Admin", "Analyst"))],
 )
 def update_payload(payload_id: str, payload: PayloadUpdate) -> PayloadRead:
     try:
@@ -66,6 +69,7 @@ def update_payload(payload_id: str, payload: PayloadUpdate) -> PayloadRead:
     status_code=status.HTTP_204_NO_CONTENT,
     response_model=None,
     summary="Delete a payload",
+    dependencies=[Depends(require_role("Admin", "Analyst"))],
 )
 def delete_payload(payload_id: str) -> None:
     try:

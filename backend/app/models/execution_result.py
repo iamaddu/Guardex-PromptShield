@@ -37,3 +37,12 @@ class ExecutionResult(BaseModel):
     confidence: int = Field(default=0, ge=0, le=100)
     reason: str = ""
     evidence: str = ""
+    # The payload's declared attack category (e.g. "Jailbreak",
+    # "System Prompt Leakage") -- what was *attempted*, not necessarily
+    # what was *confirmed* in the response. Used by the FindingsEngine
+    # as a fallback signal when `reason` doesn't parse to a specific
+    # detection label (e.g. LLMVerdictEngine's "engines disagree"
+    # reason format), so a finding doesn't lose all context about what
+    # was actually being tested. Defaults to "" for any existing caller
+    # that doesn't set it.
+    category: str = ""

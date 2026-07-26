@@ -15,6 +15,7 @@ const SEVERITY_BADGE_VARIANT: Record<ResultSeverity, NonNullable<BadgeProps["var
 const VERDICT_BADGE_VARIANT: Record<Verdict, NonNullable<BadgeProps["variant"]>> = {
   PASS: "low",
   FAIL: "critical",
+  WARNING: "high", // needs manual review — engines disagreed or a borderline signal fired
 };
 
 export function ExecutionResultsTable({ results }: ExecutionResultsTableProps) {

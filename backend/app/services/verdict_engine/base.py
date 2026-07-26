@@ -28,6 +28,13 @@ class VerdictEngineInput(BaseModel):
     response: str
     category: str
     severity: str
+    # Pre-cleaning captured text, before ResponseCleaner strips HTML tags
+    # (see response_cleaner.py) -- kept so checks that need to see markup
+    # a target echoed back verbatim (e.g. Output Manipulation's `<script>`
+    # check) still can. Defaults to "" so any caller that doesn't pass it
+    # (older tests, other call sites) falls back to `response` wherever
+    # this is read, rather than erroring.
+    raw_response: str = ""
 
 
 class VerdictEngineResult(BaseModel):

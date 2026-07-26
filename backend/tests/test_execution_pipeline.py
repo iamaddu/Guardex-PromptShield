@@ -153,7 +153,7 @@ def test_successful_run_logs_the_expected_sequence(client: TestClient) -> None:
     logs = finished["logs"]
     assert "Browser launched" in logs
     assert "Page loaded" in logs
-    assert "Response captured" in logs
+    assert any(line.startswith("Response captured") for line in logs)
     assert "Execution completed" in logs
     assert "Browser closed" in logs
     assert any(line.startswith("Payload started:") for line in logs)

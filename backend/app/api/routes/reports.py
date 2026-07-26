@@ -9,9 +9,10 @@ access. Data lives in memory only for now.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import Response
 
+from app.api.deps import get_current_user, require_role
 from app.core.logging import get_logger
 from app.models.report import Report
 from app.schemas.report import ReportDetailRead, ReportListItemRead, ReportListResponse
@@ -23,7 +24,7 @@ from app.services.target_service import TargetNotFoundError
 
 logger = get_logger(__name__)
 
-router = APIRouter(prefix="/reports", tags=["Reports"])
+router = APIRouter(prefix="/reports", tags=["Reports"], dependencies=[Depends(get_current_user)])
 
 
 def _to_list_item(report: Report) -> ReportListItemRead:
@@ -70,6 +71,7 @@ def get_report(report_id: str) -> ReportDetailRead:
     status_code=status.HTTP_204_NO_CONTENT,
     response_model=None,
     summary="Delete a generated report",
+    dependencies=[Depends(require_role("Admin", "Analyst"))],
 )
 def delete_report(report_id: str) -> None:
     try:
@@ -83,6 +85,7 @@ def delete_report(report_id: str) -> None:
     response_model=ReportDetailRead,
     status_code=status.HTTP_201_CREATED,
     summary="Generate a report for an assessment's most recent execution",
+    dependencies=[Depends(require_role("Admin", "Analyst"))],
 )
 def generate_report(assessment_id: str) -> ReportDetailRead:
     try:

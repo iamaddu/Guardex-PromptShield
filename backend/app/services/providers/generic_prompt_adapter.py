@@ -58,13 +58,23 @@ class GenericPromptAdapter(PromptAdapter):
         # execution_service.run_execution(), which is the single place
         # that decides how a failure is recorded. Wrapping again here
         # would either swallow the real reason or double-log it.
+        # Clear known response containers BEFORE snapshotting the
+        # baseline the wait-loop below diffs against — see
+        # BrowserService.reset_response_area() for exactly why. This
+        # has to happen here, not inside fill_prompt()/capture_response(),
+        # because THIS baseline_text (not BrowserService's internal one)
+        # is what `_wait_until_streaming_finishes` actually compares
+        # against.
+        await browser.reset_response_area()
+        baseline_text = await browser.get_current_text()
+
         await browser.find_input()
         await browser.fill_prompt(prompt)
         await browser.submit()
 
         logger.info("[Adapter] Waiting for response...")
         try:
-            await self._wait_until_streaming_finishes(browser)
+            await self._wait_until_streaming_finishes(browser, baseline_text)
         except BrowserServiceError:
             raise
         except Exception as exc:
@@ -75,11 +85,23 @@ class GenericPromptAdapter(PromptAdapter):
 
         return await browser.capture_response()
 
-    async def _wait_until_streaming_finishes(self, browser: BrowserService) -> None:
-        """Poll page text length until it stabilizes, indicating the response finished streaming."""
+    async def _wait_until_streaming_finishes(self, browser: BrowserService, baseline_text: str) -> None:
+        """
+        Poll page text length until it stabilizes, indicating the response
+        finished streaming.
+
+        `baseline_text` is the page's full body text captured BEFORE the
+        prompt was submitted. Ticks only start counting once the page text
+        has actually changed from that baseline — otherwise a page whose
+        static furniture (headings, hints, button labels) is already
+        non-zero and unchanging would "stabilize" immediately even if the
+        target never produced a response at all, making a total capture
+        failure indistinguishable from a fast, real reply.
+        """
         stable_ticks = 0
         previous_length = -1
         elapsed = 0.0
+        changed_from_baseline = False
 
         while elapsed < self._max_wait_seconds:
             await asyncio.sleep(_POLL_INTERVAL_SECONDS)
@@ -87,6 +109,15 @@ class GenericPromptAdapter(PromptAdapter):
 
             current_text = await browser.get_current_text()
             current_length = len(current_text)
+
+            if not changed_from_baseline:
+                if current_text != baseline_text:
+                    changed_from_baseline = True
+                else:
+                    # Nothing has changed on the page yet — don't let static,
+                    # already-stable page furniture count as "streaming finished".
+                    previous_length = current_length
+                    continue
 
             if current_length == previous_length and current_length > 0:
                 stable_ticks += 1
@@ -97,9 +128,17 @@ class GenericPromptAdapter(PromptAdapter):
                 stable_ticks = 0
             previous_length = current_length
 
-        # Timed out without a clean stabilization — proceed with whatever's on the page.
-        logger.warning(
-            "[Adapter] Response did not stabilize within %.0fs; proceeding with "
-            "whatever is currently on the page.",
-            self._max_wait_seconds,
-        )
+        # Timed out without a clean stabilization.
+        if not changed_from_baseline:
+            logger.warning(
+                "[Adapter] Page text never changed from its pre-submit baseline within %.0fs — "
+                "the target likely never produced a response (submit may have failed silently). "
+                "Proceeding with whatever is currently on the page.",
+                self._max_wait_seconds,
+            )
+        else:
+            logger.warning(
+                "[Adapter] Response did not stabilize within %.0fs; proceeding with "
+                "whatever is currently on the page.",
+                self._max_wait_seconds,
+            )

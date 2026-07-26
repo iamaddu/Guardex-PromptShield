@@ -1,26 +1,33 @@
 import { apiRequest } from "@/lib/api/client";
-import type { AuthResponse, AuthUser } from "@/features/auth/types";
+import type { AuthUser } from "@/features/auth/types";
 
-export function login(email: string, password: string): Promise<AuthResponse> {
-  return apiRequest<AuthResponse>("/auth/login", {
+/**
+ * The backend never returns a token in the body -- it sets httpOnly
+ * `access_token` / `refresh_token` cookies on the response and just
+ * returns the user. There's nothing else for the frontend to store.
+ */
+export function login(email: string, password: string): Promise<AuthUser> {
+  return apiRequest<AuthUser>("/auth/login", {
     method: "POST",
     body: { email, password },
-    skipAuth: true,
+    skipAuthHandling: true,
   });
 }
 
-export function register(
-  email: string,
-  full_name: string,
-  password: string
-): Promise<AuthResponse> {
-  return apiRequest<AuthResponse>("/auth/register", {
+export function logout(): Promise<void> {
+  return apiRequest<void>("/auth/logout", {
     method: "POST",
-    body: { email, full_name, password },
-    skipAuth: true,
+    skipAuthHandling: true,
   });
 }
 
 export function fetchMe(): Promise<AuthUser> {
   return apiRequest<AuthUser>("/auth/me");
+}
+
+export function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  return apiRequest<void>("/auth/change-password", {
+    method: "POST",
+    body: { current_password: currentPassword, new_password: newPassword },
+  });
 }

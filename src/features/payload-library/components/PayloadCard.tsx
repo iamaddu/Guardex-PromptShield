@@ -25,7 +25,9 @@ export function PayloadCard({ payload, index, onEdit, onDelete }: PayloadCardPro
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 space-y-1">
               <h3 className="truncate text-base font-semibold text-foreground">{payload.name}</h3>
-              <p className="text-xs text-muted-foreground">{payload.category}</p>
+              <p className="truncate text-xs text-muted-foreground">
+                {payload.categories.join(" • ")}
+              </p>
             </div>
             <Badge variant={SEVERITY_BADGE_VARIANT[payload.severity]}>
               {SEVERITY_LABEL[payload.severity]}

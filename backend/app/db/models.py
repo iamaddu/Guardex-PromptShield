@@ -42,14 +42,7 @@ def _new_id() -> str:
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
-class UserORM(Base):
-    __tablename__ = "users"
 
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=_new_id)
-    email: Mapped[str] = mapped_column(String, unique=True, index=True, nullable=False)
-    full_name: Mapped[str] = mapped_column(String, nullable=False)
-    hashed_password: Mapped[str] = mapped_column(String, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(default=_now)
 class TargetORM(Base):
     __tablename__ = "targets"
 
@@ -59,6 +52,9 @@ class TargetORM(Base):
     chatbot_url: Mapped[str] = mapped_column(String, nullable=False)
     auth_required: Mapped[bool] = mapped_column(default=False)
     status: Mapped[str] = mapped_column(String, default="active")
+    input_selector: Mapped[str | None] = mapped_column(String, nullable=True)
+    response_selector: Mapped[str | None] = mapped_column(String, nullable=True)
+    send_button_selector: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=_now)
     updated_at: Mapped[datetime] = mapped_column(default=_now)
 
@@ -68,7 +64,13 @@ class PayloadORM(Base):
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_new_id)
     name: Mapped[str] = mapped_column(String, nullable=False)
+    # Legacy single-category column. Kept (rather than dropped) for
+    # backward compatibility: it's still populated on every write (as the
+    # first/primary entry of `categories`) so any existing row, tooling,
+    # or query written against it keeps working untouched. `categories`
+    # below is the new, authoritative field going forward.
     category: Mapped[str] = mapped_column(String, nullable=False)
+    categories: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     prompt: Mapped[str] = mapped_column(Text, nullable=False)
     severity: Mapped[str] = mapped_column(String, nullable=False)
@@ -125,6 +127,7 @@ class ExecutionResultORM(Base):
     confidence: Mapped[int] = mapped_column(Integer, default=0)
     reason: Mapped[str] = mapped_column(Text, default="")
     evidence: Mapped[str] = mapped_column(Text, default="")
+    category: Mapped[str] = mapped_column(String, default="")
 
 
 class FindingORM(Base):
@@ -169,3 +172,24 @@ class ReportORM(Base):
     findings: Mapped[list] = mapped_column(JSON, default=list)
     results: Mapped[list] = mapped_column(JSON, default=list)
     generated_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class UserORM(Base):
+    """
+    An authenticated account. `role` is a plain string constrained at
+    the Pydantic/schema layer (see `app/models/user.py::UserRole`) to
+    "Admin" | "Analyst" | "Viewer" -- kept as a simple column rather
+    than a separate roles/permissions table since the role set is
+    small, fixed, and not user-editable. See `app/services/auth_service.py`
+    for the full authentication/authorization design.
+    """
+
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_new_id)
+    email: Mapped[str] = mapped_column(String, unique=True, index=True, nullable=False)
+    hashed_password: Mapped[str] = mapped_column(String, nullable=False)
+    role: Mapped[str] = mapped_column(String, nullable=False, default="Viewer")
+    is_active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    updated_at: Mapped[datetime] = mapped_column(default=_now)

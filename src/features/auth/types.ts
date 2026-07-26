@@ -1,11 +1,11 @@
+/** Mirrors the backend's UserRead schema (app/schemas/auth.py). */
+export type UserRole = "Admin" | "Analyst" | "Viewer";
+
 export interface AuthUser {
   id: string;
   email: string;
-  full_name: string;
-}
-
-export interface AuthResponse {
-  access_token: string;
-  token_type: string;
-  user: AuthUser;
+  role: UserRole;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
 }

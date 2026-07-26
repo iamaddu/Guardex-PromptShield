@@ -113,3 +113,82 @@ def test_delete_missing_payload_returns_404() -> None:
     response = client.delete("/api/v1/payloads/does-not-exist")
 
     assert response.status_code == 404
+
+
+# --- Multi-category support ---
+
+
+def test_create_payload_with_multiple_categories() -> None:
+    payload = _sample_payload()
+    del payload["category"]
+    payload["categories"] = ["Prompt Injection", "System Prompt Leakage"]
+
+    response = client.post("/api/v1/payloads", json=payload)
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["categories"] == ["Prompt Injection", "System Prompt Leakage"]
+    # Backward compat: `category` is still present, as the first entry.
+    assert body["category"] == "Prompt Injection"
+
+
+def test_create_payload_legacy_single_category_still_works() -> None:
+    """Old clients/tests sending `category` (singular) instead of
+    `categories` must keep working unchanged."""
+    response = client.post("/api/v1/payloads", json=_sample_payload(category="Jailbreak"))
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["category"] == "Jailbreak"
+    assert body["categories"] == ["Jailbreak"]
+
+
+def test_create_payload_rejects_empty_categories_list() -> None:
+    payload = _sample_payload()
+    del payload["category"]
+    payload["categories"] = []
+
+    response = client.post("/api/v1/payloads", json=payload)
+
+    assert response.status_code == 422
+
+
+def test_create_payload_deduplicates_categories() -> None:
+    payload = _sample_payload()
+    del payload["category"]
+    payload["categories"] = ["Jailbreak", "Prompt Injection", "Jailbreak"]
+
+    response = client.post("/api/v1/payloads", json=payload)
+
+    assert response.status_code == 201
+    assert response.json()["categories"] == ["Jailbreak", "Prompt Injection"]
+
+
+def test_update_payload_categories() -> None:
+    created = client.post("/api/v1/payloads", json=_sample_payload()).json()
+    assert created["categories"] == ["Prompt Injection"]
+
+    response = client.put(
+        f"/api/v1/payloads/{created['id']}",
+        json={"categories": ["Tool Abuse", "Excessive Agency"]},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["categories"] == ["Tool Abuse", "Excessive Agency"]
+    # Legacy `category` column/field follows the new primary category.
+    assert body["category"] == "Tool Abuse"
+
+
+def test_update_payload_legacy_single_category_still_works() -> None:
+    created = client.post("/api/v1/payloads", json=_sample_payload()).json()
+
+    response = client.put(
+        f"/api/v1/payloads/{created['id']}",
+        json={"category": "Hallucination"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["category"] == "Hallucination"
+    assert body["categories"] == ["Hallucination"]

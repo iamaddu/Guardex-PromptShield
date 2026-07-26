@@ -34,6 +34,9 @@ def _to_domain(row: TargetORM) -> Target:
         chatbot_url=row.chatbot_url,
         auth_required=row.auth_required,
         status=row.status,
+        input_selector=row.input_selector,
+        response_selector=row.response_selector,
+        send_button_selector=row.send_button_selector,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )

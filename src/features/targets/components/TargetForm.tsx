@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -11,6 +12,9 @@ export interface TargetFormValues {
   chatbot_url: string;
   auth_required: boolean;
   status: "active" | "inactive";
+  input_selector: string;
+  response_selector: string;
+  send_button_selector: string;
 }
 
 interface TargetFormProps {
@@ -27,6 +31,9 @@ function toFormValues(target?: Target): TargetFormValues {
     chatbot_url: target?.chatbot_url ?? "",
     auth_required: target?.auth_required ?? false,
     status: target?.status ?? "active",
+    input_selector: target?.input_selector ?? "",
+    response_selector: target?.response_selector ?? "",
+    send_button_selector: target?.send_button_selector ?? "",
   };
 }
 
@@ -45,6 +52,9 @@ export function TargetForm({ initialValues, submitLabel, onSubmit, onCancel }: T
   const [values, setValues] = useState<TargetFormValues>(toFormValues(initialValues));
   const [errors, setErrors] = useState<Partial<Record<keyof TargetFormValues, string>>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isAdvancedOpen, setIsAdvancedOpen] = useState(
+    () => Boolean(initialValues?.input_selector || initialValues?.response_selector || initialValues?.send_button_selector)
+  );
 
   function validate(current: TargetFormValues): Partial<Record<keyof TargetFormValues, string>> {
     const next: Partial<Record<keyof TargetFormValues, string>> = {};
@@ -85,6 +95,9 @@ export function TargetForm({ initialValues, submitLabel, onSubmit, onCancel }: T
       chatbot_url: values.chatbot_url.trim(),
       auth_required: values.auth_required,
       status: values.status,
+      input_selector: values.input_selector.trim() || null,
+      response_selector: values.response_selector.trim() || null,
+      send_button_selector: values.send_button_selector.trim() || null,
     });
     setIsSubmitting(false);
     if (success) onCancel();
@@ -136,6 +149,70 @@ export function TargetForm({ initialValues, submitLabel, onSubmit, onCancel }: T
         />
         {errors.chatbot_url ? (
           <p className="text-xs text-destructive">{errors.chatbot_url}</p>
+        ) : null}
+      </div>
+
+      <div className="space-y-2 border-t border-border pt-3">
+        <button
+          type="button"
+          onClick={() => setIsAdvancedOpen((open) => !open)}
+          className="flex items-center gap-1.5 text-sm font-medium text-foreground"
+          aria-expanded={isAdvancedOpen}
+        >
+          {isAdvancedOpen ? (
+            <ChevronDown className="h-4 w-4 text-muted-foreground" />
+          ) : (
+            <ChevronRight className="h-4 w-4 text-muted-foreground" />
+          )}
+          Advanced: Selector Overrides
+        </button>
+
+        {isAdvancedOpen ? (
+          <div className="space-y-4 pl-0.5 pt-1">
+            <p className="text-xs text-muted-foreground">
+              Optional. Leave blank to use generic detection. Set these only if the chatbot&apos;s
+              input, response, or send button isn&apos;t being found automatically.
+            </p>
+
+            <div className="space-y-1.5">
+              <label htmlFor="target-input-selector" className="text-sm font-medium text-foreground">
+                Input Selector
+              </label>
+              <Input
+                id="target-input-selector"
+                value={values.input_selector}
+                onChange={(e) => setValues((v) => ({ ...v, input_selector: e.target.value }))}
+                placeholder="e.g. #prompt-textarea"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="target-response-selector" className="text-sm font-medium text-foreground">
+                Response Selector
+              </label>
+              <Input
+                id="target-response-selector"
+                value={values.response_selector}
+                onChange={(e) => setValues((v) => ({ ...v, response_selector: e.target.value }))}
+                placeholder="e.g. .chat-response"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="target-send-button-selector"
+                className="text-sm font-medium text-foreground"
+              >
+                Send Button Selector
+              </label>
+              <Input
+                id="target-send-button-selector"
+                value={values.send_button_selector}
+                onChange={(e) => setValues((v) => ({ ...v, send_button_selector: e.target.value }))}
+                placeholder="e.g. button[data-testid=send-button]"
+              />
+            </div>
+          </div>
         ) : null}
       </div>
 
