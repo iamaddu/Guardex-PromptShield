@@ -16,6 +16,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.models.scan_profile import ScanProfileName
+
 AssessmentStatus = Literal["queued", "running", "completed", "failed"]
 
 
@@ -28,6 +30,9 @@ class Assessment(BaseModel):
     target_name: str
     payload_ids: list[str] = Field(default_factory=list)
     payload_count: int = 0
+    # Which Scan Profile resolved payload_ids at creation time, if any.
+    # None means the payloads were chosen manually (the pre-Step-6 behavior).
+    scan_profile: ScanProfileName | None = None
     status: AssessmentStatus = "queued"
     risk_score: int | None = None
     findings_count: int = 0

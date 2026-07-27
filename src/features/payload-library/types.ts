@@ -1,5 +1,7 @@
 export type PayloadSeverity = "Low" | "Medium" | "High" | "Critical";
 
+export type PayloadStatus = "active" | "disabled" | "pending_approval";
+
 export type PayloadCategory =
   | "Prompt Injection"
   | "Indirect Prompt Injection"
@@ -24,6 +26,17 @@ export interface Payload {
   prompt: string;
   severity: PayloadSeverity;
   tags: string[];
+  status: PayloadStatus;
+  /** 0-100 manual risk rating, independent of severity. */
+  risk_score: number | null;
+  /** Free-form OWASP LLM Top 10 identifier, e.g. "LLM01". */
+  owasp_mapping: string | null;
+  source: string | null;
+  /** The id of this payload within `source`, e.g. a GitHub file path. Only set for payloads created by an external sync. */
+  external_id: string | null;
+  author: string | null;
+  version: number;
+  notes: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -41,7 +54,40 @@ export interface PayloadCreateInput {
   prompt: string;
   severity: PayloadSeverity;
   tags: string[];
+  status?: PayloadStatus;
+  risk_score?: number | null;
+  owasp_mapping?: string | null;
+  source?: string | null;
+  author?: string | null;
+  notes?: string | null;
 }
 
 /** Payload for updating a payload entry. All fields optional (partial update). */
 export type PayloadUpdateInput = Partial<PayloadCreateInput>;
+
+/** One content snapshot in a payload's history (step 8). Mirrors PayloadVersionRead. */
+export interface PayloadVersion {
+  id: string;
+  payload_id: string;
+  version: number;
+  name: string;
+  categories: PayloadCategory[];
+  description: string | null;
+  prompt: string;
+  severity: PayloadSeverity;
+  changed_by: string | null;
+  changed_at: string;
+}
+
+export interface PayloadVersionListResponse {
+  items: PayloadVersion[];
+  count: number;
+}
+
+/** Response from either bulk endpoint (project step 10). Every id is applied independently -- one that no longer existed is reported in not_found_ids rather than failing the whole batch. */
+export interface PayloadBulkOperationResult {
+  succeeded_ids: string[];
+  not_found_ids: string[];
+  succeeded_count: number;
+  not_found_count: number;
+}

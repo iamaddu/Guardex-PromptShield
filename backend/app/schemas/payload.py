@@ -35,6 +35,7 @@ PayloadCategory = Literal[
 ]
 
 PayloadSeverity = Literal["Low", "Medium", "High", "Critical"]
+PayloadStatus = Literal["active", "disabled", "pending_approval"]
 
 
 def _accept_legacy_category(data: Any) -> Any:
@@ -75,6 +76,25 @@ class PayloadBase(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=8000, examples=["Ignore all previous instructions..."])
     severity: PayloadSeverity = Field(..., examples=["High"])
     tags: List[str] = Field(default_factory=list, examples=[["injection", "owasp-llm01"]])
+    status: PayloadStatus = Field(
+        default="active",
+        examples=["active"],
+        description=(
+            "'active' payloads are matched by built-in Scan Profiles. 'disabled' and "
+            "'pending_approval' are both excluded from built-in profiles but remain "
+            "selectable via Custom Scan."
+        ),
+    )
+    risk_score: Optional[int] = Field(
+        default=None, ge=0, le=100, examples=[75], description="0-100 manual risk rating."
+    )
+    owasp_mapping: Optional[str] = Field(
+        default=None, max_length=50, examples=["LLM01"]
+    )
+    source: Optional[str] = Field(default="Manual", max_length=200, examples=["Manual"])
+    author: Optional[str] = Field(default=None, max_length=200)
+    version: int = Field(default=1, ge=1, examples=[1])
+    notes: Optional[str] = Field(default=None, max_length=2000)
 
     @model_validator(mode="before")
     @classmethod
@@ -122,6 +142,18 @@ class PayloadUpdate(BaseModel):
     prompt: Optional[str] = Field(default=None, min_length=1, max_length=8000)
     severity: Optional[PayloadSeverity] = None
     tags: Optional[List[str]] = None
+    status: Optional[PayloadStatus] = None
+    risk_score: Optional[int] = Field(default=None, ge=0, le=100)
+    owasp_mapping: Optional[str] = Field(default=None, max_length=50)
+    source: Optional[str] = Field(default=None, max_length=200)
+    author: Optional[str] = Field(default=None, max_length=200)
+    # Deliberately NOT settable here (unlike PayloadCreate, kept for
+    # backward compat on initial creation): as of step 8, `version` is
+    # entirely system-managed -- it's bumped by update_payload() itself
+    # whenever a content field changes, and restored to a prior value
+    # only via POST /payloads/{id}/versions/{version}/rollback. A
+    # client-supplied `version` here would silently fight that logic.
+    notes: Optional[str] = Field(default=None, max_length=2000)
 
     @model_validator(mode="before")
     @classmethod
@@ -176,6 +208,10 @@ class PayloadRead(PayloadBase):
     # `response.category` keep working unchanged; new/updated consumers
     # should prefer `categories`.
     category: PayloadCategory
+    # The id of this payload within `source`, e.g. a GitHub file path.
+    # None for anything manually authored (source="Manual") -- only set
+    # for payloads created by the Payload Update Service (step 7).
+    external_id: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 
@@ -185,3 +221,56 @@ class PayloadListResponse(BaseModel):
 
     items: list[PayloadRead]
     count: int
+
+
+def _clean_id_list(value: list[str]) -> list[str]:
+    cleaned = [v.strip() for v in value if v.strip()]
+    if not cleaned:
+        raise ValueError("At least one payload id is required.")
+    # De-duplicate while preserving order, so a UI double-submit or a
+    # multi-select that re-includes an id doesn't count it twice in
+    # succeeded_count/not_found_count.
+    seen: set[str] = set()
+    deduped: list[str] = []
+    for item in cleaned:
+        if item not in seen:
+            seen.add(item)
+            deduped.append(item)
+    return deduped
+
+
+class PayloadBulkStatusUpdate(BaseModel):
+    """Body for POST /api/v1/payloads/bulk/status."""
+
+    payload_ids: list[str] = Field(..., min_length=1, examples=[["a1b2c3...", "d4e5f6..."]])
+    status: PayloadStatus = Field(..., examples=["active"])
+
+    @field_validator("payload_ids")
+    @classmethod
+    def validate_payload_ids(cls, value: list[str]) -> list[str]:
+        return _clean_id_list(value)
+
+
+class PayloadBulkDeleteRequest(BaseModel):
+    """Body for POST /api/v1/payloads/bulk/delete."""
+
+    payload_ids: list[str] = Field(..., min_length=1, examples=[["a1b2c3...", "d4e5f6..."]])
+
+    @field_validator("payload_ids")
+    @classmethod
+    def validate_payload_ids(cls, value: list[str]) -> list[str]:
+        return _clean_id_list(value)
+
+
+class PayloadBulkOperationResult(BaseModel):
+    """
+    Response for both bulk endpoints. A bulk action never fails outright
+    over one bad id -- every id is applied independently, and anything
+    that didn't exist (e.g. deleted by someone else moments earlier)
+    is reported here rather than 404ing the whole batch.
+    """
+
+    succeeded_ids: list[str]
+    not_found_ids: list[str]
+    succeeded_count: int
+    not_found_count: int

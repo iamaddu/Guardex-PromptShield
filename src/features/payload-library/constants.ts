@@ -1,4 +1,4 @@
-import type { PayloadCategory, PayloadSeverity } from "@/features/payload-library/types";
+import type { PayloadCategory, PayloadSeverity, PayloadStatus } from "@/features/payload-library/types";
 
 /** OWASP LLM Top 10-aligned categories, in the fixed order they should appear in menus. */
 export const PAYLOAD_CATEGORIES: PayloadCategory[] = [
@@ -29,4 +29,19 @@ export const SEVERITY_LABEL: Record<PayloadSeverity, string> = {
   Medium: "Medium",
   High: "High",
   Critical: "Critical",
+};
+
+export const PAYLOAD_STATUSES: PayloadStatus[] = ["active", "disabled", "pending_approval"];
+
+export const STATUS_LABEL: Record<PayloadStatus, string> = {
+  active: "Active",
+  disabled: "Disabled",
+  pending_approval: "Pending Approval",
+};
+
+/** Maps a status to the matching Badge `variant` prop. */
+export const STATUS_BADGE_VARIANT: Record<PayloadStatus, "low" | "info" | "medium"> = {
+  active: "low",
+  disabled: "info",
+  pending_approval: "medium",
 };

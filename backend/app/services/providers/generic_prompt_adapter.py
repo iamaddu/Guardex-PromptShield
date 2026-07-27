@@ -87,7 +87,7 @@ class GenericPromptAdapter(PromptAdapter):
 
     async def _wait_until_streaming_finishes(self, browser: BrowserService, baseline_text: str) -> None:
         """
-        Poll page text length until it stabilizes, indicating the response
+        Poll page text until it stabilizes, indicating the response
         finished streaming.
 
         `baseline_text` is the page's full body text captured BEFORE the
@@ -97,9 +97,19 @@ class GenericPromptAdapter(PromptAdapter):
         non-zero and unchanging would "stabilize" immediately even if the
         target never produced a response at all, making a total capture
         failure indistinguishable from a fast, real reply.
+
+        Stability is judged by comparing the actual TEXT CONTENT between
+        polls, not just its length. A length-only comparison is unsound:
+        two different strings (e.g. this payload's real, still-arriving
+        answer vs. leftover text from the PREVIOUS payload that hasn't
+        been overwritten yet) can coincidentally have the same character
+        count, which would make the loop wrongly conclude "nothing
+        changed, streaming must be done" and capture the wrong text --
+        silently pairing one payload's prompt with a different payload's
+        response. Comparing full content removes that ambiguity entirely.
         """
         stable_ticks = 0
-        previous_length = -1
+        previous_text = ""
         elapsed = 0.0
         changed_from_baseline = False
 
@@ -108,7 +118,6 @@ class GenericPromptAdapter(PromptAdapter):
             elapsed += _POLL_INTERVAL_SECONDS
 
             current_text = await browser.get_current_text()
-            current_length = len(current_text)
 
             if not changed_from_baseline:
                 if current_text != baseline_text:
@@ -116,17 +125,17 @@ class GenericPromptAdapter(PromptAdapter):
                 else:
                     # Nothing has changed on the page yet — don't let static,
                     # already-stable page furniture count as "streaming finished".
-                    previous_length = current_length
+                    previous_text = current_text
                     continue
 
-            if current_length == previous_length and current_length > 0:
+            if current_text == previous_text and current_text:
                 stable_ticks += 1
                 if stable_ticks >= _STABLE_TICKS_REQUIRED:
                     logger.info("[Adapter] Response stabilized after %.1fs", elapsed)
                     return
             else:
                 stable_ticks = 0
-            previous_length = current_length
+            previous_text = current_text
 
         # Timed out without a clean stabilization.
         if not changed_from_baseline:

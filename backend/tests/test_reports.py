@@ -157,7 +157,7 @@ def test_generate_report_builds_expected_snapshot() -> None:
     # reserved for a score of 0 / no findings at all -- see the
     # test_generate_report_with_no_findings_is_zero_risk test below).
     assert report.risk_score == 24
-    assert report.risk_level == "LOW"
+    assert report.risk_level == "MEDIUM"
     assert report.score_breakdown.high == 1
 
 
@@ -209,7 +209,7 @@ def test_generate_report_endpoint() -> None:
     body = response.json()
     assert body["assessment_id"] == assessment.id
     assert body["risk_score"] == 24
-    assert body["risk_level"] == "LOW"
+    assert body["risk_level"] == "MEDIUM"
     assert len(body["findings"]) == 1
     assert len(body["results"]) == 1
 

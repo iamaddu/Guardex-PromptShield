@@ -9,6 +9,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { SEVERITY_BADGE_VARIANT, SEVERITY_LABEL } from "@/features/payload-library/constants";
 import { ASSESSMENT_STATUSES, STATUS_LABEL } from "@/features/assessments/constants";
 import { useAssessmentFormOptions } from "@/features/assessments/hooks/useAssessmentFormOptions";
+import { useScanProfiles } from "@/features/scan-profiles/hooks/useScanProfiles";
+import { fetchScanProfilePayloads } from "@/features/scan-profiles/api/scanProfilesApi";
+import { ApiError } from "@/lib/api/client";
+import type { ScanProfileKey } from "@/features/scan-profiles/types";
 import type {
   Assessment,
   AssessmentCreateInput,
@@ -53,6 +57,28 @@ export function AssessmentForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const { targets, payloads, isLoading, error } = useAssessmentFormOptions(true);
+  const { profiles, isLoading: isLoadingProfiles } = useScanProfiles();
+  const [scanProfile, setScanProfile] = useState<ScanProfileKey>("custom");
+  const [isApplyingProfile, setIsApplyingProfile] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+
+  async function handleScanProfileChange(key: ScanProfileKey) {
+    setScanProfile(key);
+    setProfileError(null);
+    if (key === "custom") return;
+
+    setIsApplyingProfile(true);
+    try {
+      const { items } = await fetchScanProfilePayloads(key);
+      setValues((v) => ({ ...v, payload_ids: items.map((p) => p.id) }));
+    } catch (err) {
+      setProfileError(
+        err instanceof ApiError ? err.message : "Could not load payloads for that scan profile."
+      );
+    } finally {
+      setIsApplyingProfile(false);
+    }
+  }
 
   function toggleFilter(payloadId: string) {
     setValues((v) => ({
@@ -61,6 +87,10 @@ export function AssessmentForm({
         ? v.payload_ids.filter((id) => id !== payloadId)
         : [...v.payload_ids, payloadId],
     }));
+    // Manually adjusting the checklist after a profile pre-checked it means
+    // the selection is no longer exactly that profile's match set --
+    // revert the picker to "Custom" so it doesn't misrepresent what's selected.
+    setScanProfile("custom");
   }
 
   function validate(current: AssessmentFormValues): Partial<Record<keyof AssessmentFormValues, string>> {
@@ -110,6 +140,7 @@ export function AssessmentForm({
     const success = await onSubmit({
       name: values.name.trim(),
       target_id: values.target_id,
+      scan_profile: scanProfile === "custom" ? null : scanProfile,
       payload_ids: values.payload_ids,
       status: values.status,
       risk_score: values.risk_score.trim() === "" ? null : Number(values.risk_score),
@@ -184,6 +215,32 @@ export function AssessmentForm({
           ))}
         </Select>
         {errors.target_id ? <p className="text-xs text-destructive">{errors.target_id}</p> : null}
+      </div>
+
+      <div className="space-y-1.5">
+        <label htmlFor="assessment-scan-profile" className="text-sm font-medium text-foreground">
+          Scan Profile
+        </label>
+        <Select
+          id="assessment-scan-profile"
+          value={scanProfile}
+          onChange={(e) => handleScanProfileChange(e.target.value as ScanProfileKey)}
+          disabled={isLoadingProfiles || isApplyingProfile}
+        >
+          {profiles.map((profile) => (
+            <option key={profile.key} value={profile.key} disabled={profile.key !== "custom" && profile.payload_count === 0}>
+              {profile.label} ({profile.key === "custom" ? "manual" : `${profile.payload_count} payload${profile.payload_count === 1 ? "" : "s"}`})
+            </option>
+          ))}
+        </Select>
+        <p className="text-xs text-muted-foreground">
+          {scanProfile === "custom"
+            ? "Manually choose payloads below, or pick a profile to pre-check its matching payloads."
+            : isApplyingProfile
+              ? "Applying profile…"
+              : "Payloads below were pre-checked from this profile — edit the checklist freely."}
+        </p>
+        {profileError ? <p className="text-xs text-destructive">{profileError}</p> : null}
       </div>
 
       <div className="space-y-1.5">

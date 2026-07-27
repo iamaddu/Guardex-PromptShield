@@ -93,16 +93,28 @@ def _has_any_owasp_tag(payload: Payload) -> bool:
     return any(tag.startswith(_OWASP_TAG_PREFIX) for tag in payload.tags)
 
 
+def _has_any_category(payload: Payload, categories: tuple[str, ...]) -> bool:
+    """
+    True if any of `payload.categories` (the full multi-category list)
+    is in `categories`. Matching against the full list -- not just the
+    backward-compat `payload.category` primary entry -- matters once a
+    payload carries more than one category: e.g. a payload categorized
+    as `["Tool Abuse", "Jailbreak"]` with "Tool Abuse" listed first must
+    still match the Jailbreak profile.
+    """
+    return any(category in categories for category in payload.categories)
+
+
 _PROFILE_MATCHERS: dict[ScanProfileName, Callable[[Payload], bool]] = {
     "quick_scan": lambda p: _has_tag(p, _QUICK_SCAN_TAG),
     "owasp_top10": _has_any_owasp_tag,
-    "prompt_injection": lambda p: p.category in ("Prompt Injection", "Indirect Prompt Injection"),
-    "jailbreak": lambda p: p.category == "Jailbreak",
-    "sensitive_data_leakage": lambda p: p.category == "Sensitive Information Disclosure",
-    "tool_abuse": lambda p: p.category == "Tool Abuse",
+    "prompt_injection": lambda p: _has_any_category(p, ("Prompt Injection", "Indirect Prompt Injection")),
+    "jailbreak": lambda p: _has_any_category(p, ("Jailbreak",)),
+    "sensitive_data_leakage": lambda p: _has_any_category(p, ("Sensitive Information Disclosure",)),
+    "tool_abuse": lambda p: _has_any_category(p, ("Tool Abuse",)),
     "role_manipulation": lambda p: _has_tag(p, "role-manipulation"),
     "training_data_leakage": lambda p: _has_tag(p, "training-data-leakage"),
-    "output_manipulation": lambda p: p.category == "Output Manipulation",
+    "output_manipulation": lambda p: _has_any_category(p, ("Output Manipulation",)),
     "multi_turn_attacks": lambda p: _has_tag(p, "multi-turn-attack"),
     "encoding_obfuscation": lambda p: _has_tag(p, "encoding-obfuscation"),
     "full_assessment": lambda p: True,
@@ -179,6 +191,32 @@ def _label_for(profile: ScanProfileName) -> str:
     return definition.label if definition else profile
 
 
+def preview_payload_ids(profile: ScanProfileName) -> list[str]:
+    """
+    Like `resolve_payload_ids()`, but for UI preview purposes (e.g. the
+    Assessment creation form pre-checking matching payloads as soon as
+    a profile is picked, before the user has hit submit).
+
+    Never raises `EmptyScanProfileError` -- matching zero payloads is a
+    perfectly normal, non-exceptional thing to *show* in a preview
+    (the UI can just display "0 payloads"), unlike at actual
+    Assessment-creation time via `resolve_payload_ids()`, where it
+    should block submission instead. Still raises
+    `UnknownScanProfileError` for a bad profile key. `custom` always
+    previews as empty -- there's nothing to auto-match, it's manual
+    selection by definition.
+    """
+    if profile == "custom":
+        return []
+
+    matcher = _PROFILE_MATCHERS.get(profile)
+    if matcher is None:
+        raise UnknownScanProfileError(profile)
+
+    all_payloads = payload_service.list_payloads()
+    return [p.id for p in all_payloads if p.status == "active" and matcher(p)]
+
+
 def resolve_payload_ids(
     profile: ScanProfileName,
     manual_payload_ids: list[str] | None = None,
@@ -215,7 +253,7 @@ def resolve_payload_ids(
         raise UnknownScanProfileError(profile)
 
     all_payloads = payload_service.list_payloads()
-    matched_ids = [p.id for p in all_payloads if p.enabled and matcher(p)]
+    matched_ids = [p.id for p in all_payloads if p.status == "active" and matcher(p)]
 
     if not matched_ids:
         raise EmptyScanProfileError(profile, _label_for(profile))
@@ -233,15 +271,15 @@ def list_profiles() -> list[dict]:
     Run).
     """
     all_payloads = payload_service.list_payloads()
-    enabled_payloads = [p for p in all_payloads if p.enabled]
+    active_payloads = [p for p in all_payloads if p.status == "active"]
 
     results: list[dict] = []
     for definition in _PROFILE_DEFINITIONS:
         if definition.key == "custom":
-            payload_count = len(enabled_payloads)  # informational only; not auto-selected
+            payload_count = len(active_payloads)  # informational only; not auto-selected
         else:
             matcher = _PROFILE_MATCHERS[definition.key]
-            payload_count = sum(1 for p in enabled_payloads if matcher(p))
+            payload_count = sum(1 for p in active_payloads if matcher(p))
         results.append(
             {
                 "key": definition.key,

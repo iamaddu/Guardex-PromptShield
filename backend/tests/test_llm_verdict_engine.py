@@ -22,15 +22,37 @@ from app.services.verdict_engine.llm_verdict_engine import (
 )
 
 
-def _engine_with_judge(monkeypatch: pytest.MonkeyPatch, judge_output=None, raises=None) -> LLMVerdictEngine:
+def _engine_with_judge(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    judge_output: "_LLMJudgeOutput | None" = None,
+    raises: Exception | None = None,
+) -> LLMVerdictEngine:
+    """
+    Build an LLMVerdictEngine for testing with its judge call fully
+    mocked -- regardless of which provider ("ollama" or "groq") is
+    configured in the environment/.env this test happens to run in.
+
+    Patches `_call_judge` (the provider-agnostic method `evaluate()`
+    actually calls) rather than `_call_ollama`/`_call_groq` directly.
+    Patching a single provider-specific method silently stops mocking
+    anything the moment `LLM_JUDGE_PROVIDER` differs from whichever one
+    was patched -- which is exactly what was happening: this engine
+    defaults to "ollama", but the real dev `.env` has
+    `LLM_JUDGE_PROVIDER=groq`, so a patch on `_call_ollama` never
+    intercepted -- `_call_judge()` was calling `_call_groq()` instead,
+    silently sending every one of these "mocked" tests to the real
+    Groq API and asserting against whatever the live model said.
+    """
     engine = LLMVerdictEngine()
 
-    def _fake_call(prompt: str):
+    def fake_call_judge(prompt: str) -> _LLMJudgeOutput:
         if raises is not None:
             raise raises
+        assert judge_output is not None, "_engine_with_judge needs either judge_output= or raises="
         return judge_output
 
-    monkeypatch.setattr(engine, "_call_ollama", _fake_call)
+    monkeypatch.setattr(engine, "_call_judge", fake_call_judge)
     return engine
 
 

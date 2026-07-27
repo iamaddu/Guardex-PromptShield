@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -7,13 +8,16 @@ import { cn } from "@/lib/utils";
 import {
   PAYLOAD_CATEGORIES,
   PAYLOAD_SEVERITIES,
+  PAYLOAD_STATUSES,
   SEVERITY_LABEL,
+  STATUS_LABEL,
 } from "@/features/payload-library/constants";
 import type {
   Payload,
   PayloadCategory,
   PayloadCreateInput,
   PayloadSeverity,
+  PayloadStatus,
 } from "@/features/payload-library/types";
 
 export interface PayloadFormValues {
@@ -23,6 +27,12 @@ export interface PayloadFormValues {
   prompt: string;
   severity: PayloadSeverity;
   tagsInput: string;
+  status: PayloadStatus;
+  riskScoreInput: string;
+  owaspMapping: string;
+  source: string;
+  author: string;
+  notes: string;
 }
 
 interface PayloadFormProps {
@@ -40,6 +50,12 @@ function toFormValues(payload?: Payload): PayloadFormValues {
     prompt: payload?.prompt ?? "",
     severity: payload?.severity ?? "Medium",
     tagsInput: payload?.tags.join(", ") ?? "",
+    status: payload?.status ?? "active",
+    riskScoreInput: payload?.risk_score != null ? String(payload.risk_score) : "",
+    owaspMapping: payload?.owasp_mapping ?? "",
+    source: payload?.source ?? "Manual",
+    author: payload?.author ?? "",
+    notes: payload?.notes ?? "",
   };
 }
 
@@ -116,6 +132,17 @@ export function PayloadForm({ initialValues, submitLabel, onSubmit, onCancel }: 
   const [values, setValues] = useState<PayloadFormValues>(toFormValues(initialValues));
   const [errors, setErrors] = useState<Partial<Record<keyof PayloadFormValues, string>>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isMetadataOpen, setIsMetadataOpen] = useState(
+    () =>
+      Boolean(
+        initialValues?.risk_score != null ||
+          initialValues?.owasp_mapping ||
+          initialValues?.author ||
+          initialValues?.notes ||
+          (initialValues?.source && initialValues.source !== "Manual") ||
+          (initialValues && initialValues.status !== "active")
+      )
+  );
 
   function validate(current: PayloadFormValues): Partial<Record<keyof PayloadFormValues, string>> {
     const next: Partial<Record<keyof PayloadFormValues, string>> = {};
@@ -146,6 +173,13 @@ export function PayloadForm({ initialValues, submitLabel, onSubmit, onCancel }: 
       next.description = "Description must be under 1000 characters.";
     }
 
+    if (current.riskScoreInput.trim()) {
+      const parsed = Number(current.riskScoreInput.trim());
+      if (!Number.isInteger(parsed) || parsed < 0 || parsed > 100) {
+        next.riskScoreInput = "Risk score must be a whole number between 0 and 100.";
+      }
+    }
+
     return next;
   }
 
@@ -163,6 +197,12 @@ export function PayloadForm({ initialValues, submitLabel, onSubmit, onCancel }: 
       prompt: values.prompt.trim(),
       severity: values.severity,
       tags: parseTags(values.tagsInput),
+      status: values.status,
+      risk_score: values.riskScoreInput.trim() ? Number(values.riskScoreInput.trim()) : null,
+      owasp_mapping: values.owaspMapping.trim() || null,
+      source: values.source.trim() || null,
+      author: values.author.trim() || null,
+      notes: values.notes.trim() || null,
     });
     setIsSubmitting(false);
     if (success) onCancel();
@@ -246,6 +286,116 @@ export function PayloadForm({ initialValues, submitLabel, onSubmit, onCancel }: 
             value: severity,
           }))}
         />
+      </div>
+
+      <div className="space-y-2 border-t border-border pt-3">
+        <button
+          type="button"
+          onClick={() => setIsMetadataOpen((open) => !open)}
+          className="flex items-center gap-1.5 text-sm font-medium text-foreground"
+          aria-expanded={isMetadataOpen}
+        >
+          {isMetadataOpen ? (
+            <ChevronDown className="h-4 w-4 text-muted-foreground" />
+          ) : (
+            <ChevronRight className="h-4 w-4 text-muted-foreground" />
+          )}
+          Additional Metadata
+        </button>
+
+        {isMetadataOpen ? (
+          <div className="space-y-4 pl-0.5 pt-1">
+            <div className="space-y-1.5">
+              <p className="text-sm font-medium text-foreground">Status</p>
+              <ToggleGroup
+                name="Status"
+                value={values.status}
+                onChange={(val) => setValues((v) => ({ ...v, status: val as PayloadStatus }))}
+                options={PAYLOAD_STATUSES.map((status) => ({
+                  label: STATUS_LABEL[status],
+                  value: status,
+                }))}
+              />
+              <p className="text-xs text-muted-foreground">
+                Only Active payloads are matched by built-in Scan Profiles.
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-4 sm:flex-row">
+              <div className="flex-1 space-y-1.5">
+                <label htmlFor="payload-risk-score" className="text-sm font-medium text-foreground">
+                  Risk Score
+                </label>
+                <Input
+                  id="payload-risk-score"
+                  inputMode="numeric"
+                  value={values.riskScoreInput}
+                  onChange={(e) => setValues((v) => ({ ...v, riskScoreInput: e.target.value }))}
+                  placeholder="0-100"
+                  aria-invalid={Boolean(errors.riskScoreInput)}
+                />
+                {errors.riskScoreInput ? (
+                  <p className="text-xs text-destructive">{errors.riskScoreInput}</p>
+                ) : null}
+              </div>
+
+              <div className="flex-1 space-y-1.5">
+                <label htmlFor="payload-owasp-mapping" className="text-sm font-medium text-foreground">
+                  OWASP Mapping
+                </label>
+                <Input
+                  id="payload-owasp-mapping"
+                  value={values.owaspMapping}
+                  onChange={(e) => setValues((v) => ({ ...v, owaspMapping: e.target.value }))}
+                  placeholder="e.g. LLM01"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-4 sm:flex-row">
+              <div className="flex-1 space-y-1.5">
+                <label htmlFor="payload-source" className="text-sm font-medium text-foreground">
+                  Source
+                </label>
+                <Input
+                  id="payload-source"
+                  value={values.source}
+                  onChange={(e) => setValues((v) => ({ ...v, source: e.target.value }))}
+                  placeholder="e.g. Manual, OWASP"
+                />
+              </div>
+
+              <div className="flex-1 space-y-1.5">
+                <label htmlFor="payload-author" className="text-sm font-medium text-foreground">
+                  Author
+                </label>
+                <Input
+                  id="payload-author"
+                  value={values.author}
+                  onChange={(e) => setValues((v) => ({ ...v, author: e.target.value }))}
+                  placeholder="Who added this payload?"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="payload-notes" className="text-sm font-medium text-foreground">
+                Notes
+              </label>
+              <Textarea
+                id="payload-notes"
+                value={values.notes}
+                onChange={(e) => setValues((v) => ({ ...v, notes: e.target.value }))}
+                placeholder="Any additional context for this payload."
+                rows={2}
+              />
+            </div>
+
+            {initialValues ? (
+              <p className="text-xs text-muted-foreground">Version {initialValues.version}</p>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       <div className="flex items-center justify-end gap-2 border-t border-border pt-4">

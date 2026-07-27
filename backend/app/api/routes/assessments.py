@@ -23,6 +23,7 @@ from app.schemas.assessment import (
 )
 from app.services import assessment_service
 from app.services.assessment_service import AssessmentNotFoundError, InvalidReferenceError
+from app.services.scan_profile_service import EmptyScanProfileError, UnknownScanProfileError
 
 logger = get_logger(__name__)
 
@@ -52,6 +53,10 @@ def create_assessment(payload: AssessmentCreate) -> AssessmentRead:
         created = assessment_service.create_assessment(payload)
     except InvalidReferenceError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except UnknownScanProfileError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except EmptyScanProfileError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     logger.info("Assessment created: %s (%s)", created.id, created.name)
     return created
 

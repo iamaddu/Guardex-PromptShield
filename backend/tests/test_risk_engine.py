@@ -50,7 +50,7 @@ def test_single_critical_finding_full_confidence() -> None:
     result = engine.calculate([_finding(severity="Critical", confidence=100)])
 
     assert result.risk_score == 40
-    assert result.risk_level == "LOW"
+    assert result.risk_level == "HIGH"
     assert result.score_breakdown.critical == 1
 
 

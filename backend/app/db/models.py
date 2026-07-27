@@ -75,8 +75,47 @@ class PayloadORM(Base):
     prompt: Mapped[str] = mapped_column(Text, nullable=False)
     severity: Mapped[str] = mapped_column(String, nullable=False)
     tags: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String, default="active", nullable=False)
+    risk_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    owasp_mapping: Mapped[str | None] = mapped_column(String, nullable=True)
+    source: Mapped[str | None] = mapped_column(String, nullable=True, default="Manual")
+    # Primary half of the ingestion dedup key (source, external_id) --
+    # see app/services/payload_ingestion_service.py. Nullable/unindexed
+    # rather than unique-constrained: SQLite's `_add_missing_columns`
+    # auto-migration (see app/db/base.py) can't add a UNIQUE constraint
+    # after the fact, so dedup is enforced in the service layer, not
+    # the schema.
+    external_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    author: Mapped[str | None] = mapped_column(String, nullable=True)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=_now)
     updated_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class PayloadVersionORM(Base):
+    """
+    A snapshot of a payload's content fields, written just before one
+    of them changes -- see `update_payload()` in
+    `app/services/payload_service.py`. Rows here are never updated or
+    deleted by normal edits; only a full payload deletion (via
+    `ON DELETE CASCADE`-equivalent cleanup in `delete_payload()`)
+    removes them, since a version's whole purpose is being an
+    immutable record of "this is what it used to say".
+    """
+
+    __tablename__ = "payload_versions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_new_id)
+    payload_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    categories: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    severity: Mapped[str] = mapped_column(String, nullable=False)
+    changed_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    changed_at: Mapped[datetime] = mapped_column(default=_now)
 
 
 class AssessmentORM(Base):
@@ -88,6 +127,12 @@ class AssessmentORM(Base):
     target_name: Mapped[str] = mapped_column(String, nullable=False)
     payload_ids: Mapped[list] = mapped_column(JSON, default=list)
     payload_count: Mapped[int] = mapped_column(Integer, default=0)
+    # Which Scan Profile (see app/services/scan_profile_service.py) resolved payload_ids at
+    # creation time, if any -- None/"custom" both mean the payloads were chosen manually.
+    # Purely informational (audit/display); re-running the assessment always uses the stored
+    # payload_ids, never re-resolves the profile, so it stays stable even if the Payload
+    # Library changes later.
+    scan_profile: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[str] = mapped_column(String, default="queued")
     risk_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     findings_count: Mapped[int] = mapped_column(Integer, default=0)
@@ -172,6 +217,30 @@ class ReportORM(Base):
     findings: Mapped[list] = mapped_column(JSON, default=list)
     results: Mapped[list] = mapped_column(JSON, default=list)
     generated_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class IngestionRunORM(Base):
+    """
+    One record per on-demand "Sync now" against an external payload
+    source (step 7 -- see `app/services/payload_ingestion_service.py`).
+    Purely an audit/history log for the Admin ingestion screen; it has
+    no effect on payloads beyond what the run itself created --
+    re-running `init_db()` or deleting a run row never touches
+    `payloads`.
+    """
+
+    __tablename__ = "ingestion_runs"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_new_id)
+    source: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    triggered_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    status: Mapped[str] = mapped_column(String, nullable=False, default="running")
+    fetched_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_count: Mapped[int] = mapped_column(Integer, default=0)
+    duplicate_count: Mapped[int] = mapped_column(Integer, default=0)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(default=_now)
+    finished_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
 
 class UserORM(Base):

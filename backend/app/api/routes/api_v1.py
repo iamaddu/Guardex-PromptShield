@@ -16,8 +16,10 @@ from app.api.routes import (
     executions,
     findings,
     health,
+    ingestion,
     payloads,
     reports,
+    scan_profiles,
     targets,
     users,
 )
@@ -29,6 +31,8 @@ api_router.include_router(auth.router)
 api_router.include_router(users.router)
 api_router.include_router(targets.router)
 api_router.include_router(payloads.router)
+api_router.include_router(ingestion.router)
+api_router.include_router(scan_profiles.router)
 api_router.include_router(assessments.router)
 api_router.include_router(executions.router)
 api_router.include_router(findings.router)

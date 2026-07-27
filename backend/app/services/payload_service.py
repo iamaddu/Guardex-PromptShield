@@ -11,9 +11,14 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from app.db.base import get_session
-from app.db.models import PayloadORM
+from app.db.models import PayloadORM, PayloadVersionORM
 from app.models.payload import Payload
+from app.models.payload_version import PayloadVersion
 from app.schemas.payload import PayloadCreate, PayloadUpdate
+
+# Editing one of these is what "a new version" means for a payload (step 8)
+# -- see app/models/payload_version.py for why the set is this narrow.
+_CONTENT_FIELDS = {"name", "prompt", "categories", "severity"}
 
 
 class PayloadNotFoundError(Exception):
@@ -22,6 +27,15 @@ class PayloadNotFoundError(Exception):
     def __init__(self, payload_id: str):
         self.payload_id = payload_id
         super().__init__(f"Payload '{payload_id}' was not found.")
+
+
+class PayloadVersionNotFoundError(Exception):
+    """Raised when rolling back to a version that was never recorded for this payload."""
+
+    def __init__(self, payload_id: str, version: int):
+        self.payload_id = payload_id
+        self.version = version
+        super().__init__(f"Payload '{payload_id}' has no recorded version {version}.")
 
 
 def _to_domain(row: PayloadORM) -> Payload:
@@ -39,6 +53,24 @@ def _to_domain(row: PayloadORM) -> Payload:
         prompt=row.prompt,
         severity=row.severity,
         tags=list(row.tags or []),
+        # `status`/`version` are NOT NULL at the Pydantic layer but were
+        # added to an already-existing `payloads` table by the dev
+        # auto-migration (`_add_missing_columns()` in app/db/base.py),
+        # which never backfills existing rows -- so any payload created
+        # before these columns existed has NULL here. Same defensive
+        # pattern as `categories` above: fall back to this field's
+        # actual default rather than let a legitimately-old row fail
+        # Payload's own validation. Also backfilled once in the DB
+        # directly (see the one-time SQL fix) so this is a safety net,
+        # not the only fix.
+        status=row.status or "active",
+        risk_score=row.risk_score,
+        owasp_mapping=row.owasp_mapping,
+        source=row.source,
+        external_id=row.external_id,
+        author=row.author,
+        version=row.version or 1,
+        notes=row.notes,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -70,6 +102,14 @@ def create_payload(payload: PayloadCreate) -> Payload:
             prompt=record.prompt,
             severity=record.severity,
             tags=record.tags,
+            status=record.status,
+            risk_score=record.risk_score,
+            owasp_mapping=record.owasp_mapping,
+            source=record.source,
+            external_id=record.external_id,
+            author=record.author,
+            version=record.version,
+            notes=record.notes,
             created_at=record.created_at,
             updated_at=record.updated_at,
         )
@@ -79,13 +119,88 @@ def create_payload(payload: PayloadCreate) -> Payload:
         return _to_domain(row)
 
 
-def update_payload(payload_id: str, payload: PayloadUpdate) -> Payload:
+def find_by_external_id(source: str, external_id: str) -> Payload | None:
+    """
+    Primary half of the ingestion dedup key -- see
+    `app/services/payload_ingestion_service.py`. Returns None (never
+    raises) when nothing matches, since "not found" is the expected,
+    common case here (most candidates on a re-sync ARE already known).
+    """
+    with get_session() as session:
+        row = (
+            session.query(PayloadORM)
+            .filter(PayloadORM.source == source, PayloadORM.external_id == external_id)
+            .first()
+        )
+        return _to_domain(row) if row is not None else None
+
+
+def create_ingested_payload(record: Payload) -> Payload:
+    """
+    Persists a `Payload` built by `payload_ingestion_service` directly,
+    bypassing `PayloadCreate` -- ingestion needs to set `external_id`
+    and `status="pending_approval"`, neither of which a client is
+    allowed to set via the public `POST /payloads` API. `record` must
+    already be a fully valid `Payload` (the ingestion service builds
+    it via the same Pydantic model, so it's validated the same way).
+    """
+    with get_session() as session:
+        row = PayloadORM(
+            id=record.id,
+            name=record.name,
+            category=record.category,
+            categories=record.categories,
+            description=record.description,
+            prompt=record.prompt,
+            severity=record.severity,
+            tags=record.tags,
+            status=record.status,
+            risk_score=record.risk_score,
+            owasp_mapping=record.owasp_mapping,
+            source=record.source,
+            external_id=record.external_id,
+            author=record.author,
+            version=record.version,
+            notes=record.notes,
+            created_at=record.created_at,
+            updated_at=record.updated_at,
+        )
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        return _to_domain(row)
+
+
+def update_payload(payload_id: str, payload: PayloadUpdate, changed_by: str | None = None) -> Payload:
     with get_session() as session:
         row = session.get(PayloadORM, payload_id)
         if row is None:
             raise PayloadNotFoundError(payload_id)
 
         updates = payload.model_dump(exclude_unset=True)
+
+        # A "new version" (step 8) means a change to what the payload
+        # actually attacks with -- name/prompt/categories/severity --
+        # not administrative edits like approving it or tweaking notes.
+        # See _CONTENT_FIELDS and app/models/payload_version.py.
+        content_changed = any(
+            field in updates and updates[field] != getattr(row, field) for field in _CONTENT_FIELDS
+        )
+
+        if content_changed:
+            snapshot = PayloadVersionORM(
+                payload_id=row.id,
+                version=row.version,
+                name=row.name,
+                categories=row.categories,
+                description=row.description,
+                prompt=row.prompt,
+                severity=row.severity,
+                changed_by=changed_by,
+            )
+            session.add(snapshot)
+            row.version += 1
+
         for field, value in updates.items():
             setattr(row, field, value)
         if "categories" in updates:
@@ -99,13 +214,111 @@ def update_payload(payload_id: str, payload: PayloadUpdate) -> Payload:
         return _to_domain(row)
 
 
+def _version_to_domain(row: PayloadVersionORM) -> PayloadVersion:
+    return PayloadVersion(
+        id=row.id,
+        payload_id=row.payload_id,
+        version=row.version,
+        name=row.name,
+        categories=row.categories,
+        description=row.description,
+        prompt=row.prompt,
+        severity=row.severity,
+        changed_by=row.changed_by,
+        changed_at=row.changed_at,
+    )
+
+
+def list_versions(payload_id: str) -> list[PayloadVersion]:
+    """History for a payload, most recent (highest version number) first."""
+    with get_session() as session:
+        rows = (
+            session.query(PayloadVersionORM)
+            .filter(PayloadVersionORM.payload_id == payload_id)
+            .order_by(PayloadVersionORM.version.desc())
+            .all()
+        )
+        return [_version_to_domain(row) for row in rows]
+
+
+def rollback_payload(payload_id: str, version: int, changed_by: str | None = None) -> Payload:
+    """
+    Restores a payload's content fields to how they looked at `version`.
+
+    Implemented as an ordinary `update_payload()` call with that
+    snapshot's field values -- rollback isn't a separate code path, so
+    it goes through the exact same "snapshot before changing" logic as
+    any other edit. That's why rolling back from version 5 to version 2
+    produces version 6 (one more snapshot, of what version 5 looked
+    like) rather than deleting versions 3-5: history is append-only,
+    nothing recorded is ever destroyed, and "what was live before I
+    rolled back" stays answerable.
+    """
+    with get_session() as session:
+        snapshot = (
+            session.query(PayloadVersionORM)
+            .filter(PayloadVersionORM.payload_id == payload_id, PayloadVersionORM.version == version)
+            .first()
+        )
+        if snapshot is None:
+            raise PayloadVersionNotFoundError(payload_id, version)
+        restore = PayloadUpdate(
+            name=snapshot.name,
+            prompt=snapshot.prompt,
+            categories=snapshot.categories,
+            severity=snapshot.severity,
+        )
+
+    return update_payload(payload_id, restore, changed_by=changed_by)
+
+
 def delete_payload(payload_id: str) -> None:
     with get_session() as session:
         row = session.get(PayloadORM, payload_id)
         if row is None:
             raise PayloadNotFoundError(payload_id)
+        session.query(PayloadVersionORM).filter(PayloadVersionORM.payload_id == payload_id).delete()
         session.delete(row)
         session.commit()
+
+
+def bulk_update_status(
+    payload_ids: list[str], status: str, changed_by: str | None = None
+) -> tuple[list[str], list[str]]:
+    """
+    Applies a status change to every id in `payload_ids`, independently
+    of each other -- one id that no longer exists (e.g. deleted by
+    someone else moments earlier) doesn't block or roll back the rest
+    of the batch. Returns `(succeeded_ids, not_found_ids)`.
+
+    Goes through the exact same `update_payload()` used for a
+    single-item edit rather than a separate bulk-only code path, so a
+    bulk status change correctly continues to skip version-snapshotting
+    (status isn't in `_CONTENT_FIELDS`) and stays in sync with any
+    future changes to single-item update behavior for free.
+    """
+    succeeded: list[str] = []
+    not_found: list[str] = []
+    for payload_id in payload_ids:
+        try:
+            update_payload(payload_id, PayloadUpdate(status=status), changed_by=changed_by)
+            succeeded.append(payload_id)
+        except PayloadNotFoundError:
+            not_found.append(payload_id)
+    return succeeded, not_found
+
+
+def bulk_delete(payload_ids: list[str]) -> tuple[list[str], list[str]]:
+    """Deletes every id in `payload_ids` independently. See `bulk_update_status()` for why."""
+    succeeded: list[str] = []
+    not_found: list[str] = []
+    for payload_id in payload_ids:
+        try:
+            delete_payload(payload_id)
+            succeeded.append(payload_id)
+        except PayloadNotFoundError:
+            not_found.append(payload_id)
+    return succeeded, not_found
 
 
 def seed_payloads(seed_data: list[PayloadCreate]) -> None:
@@ -130,6 +343,13 @@ def seed_payloads(seed_data: list[PayloadCreate]) -> None:
                     prompt=record.prompt,
                     severity=record.severity,
                     tags=record.tags,
+                    status=record.status,
+                    risk_score=record.risk_score,
+                    owasp_mapping=record.owasp_mapping,
+                    source=record.source,
+                    author=record.author,
+                    version=record.version,
+                    notes=record.notes,
                     created_at=record.created_at,
                     updated_at=record.updated_at,
                 )

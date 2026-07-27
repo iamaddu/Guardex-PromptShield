@@ -11,6 +11,7 @@ import { ExecutionsPage } from "@/features/execution/pages/ExecutionsPage";
 import { AnalyticsPage } from "@/features/analytics/pages/AnalyticsPage";
 import { ReportsPage } from "@/features/reports/pages/ReportsPage";
 import { UsersPage } from "@/features/users/pages/UsersPage";
+import { IngestionSourcesPage } from "@/features/ingestion/pages/IngestionSourcesPage";
 import { SettingsPage } from "@/features/settings/pages/SettingsPage";
 
 /**
@@ -40,6 +41,10 @@ export const router = createBrowserRouter([
           {
             element: <RoleRoute roles={["Admin"]} />,
             children: [{ path: "users", element: <UsersPage /> }],
+          },
+          {
+            element: <RoleRoute roles={["Admin", "Analyst"]} />,
+            children: [{ path: "ingestion-sources", element: <IngestionSourcesPage /> }],
           },
           { path: "settings", element: <SettingsPage /> },
         ],

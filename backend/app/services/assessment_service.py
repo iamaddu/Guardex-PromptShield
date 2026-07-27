@@ -18,8 +18,9 @@ from app.db.base import get_session
 from app.db.models import AssessmentORM
 from app.models.assessment import Assessment
 from app.schemas.assessment import AssessmentCreate, AssessmentUpdate
-from app.services import payload_service, target_service
+from app.services import payload_service, scan_profile_service, target_service
 from app.services.payload_service import PayloadNotFoundError
+from app.services.scan_profile_service import EmptyScanProfileError, ScanProfileError, UnknownScanProfileError
 from app.services.target_service import TargetNotFoundError
 
 
@@ -50,6 +51,21 @@ def _validate_payload_ids(payload_ids: list[str]) -> None:
             raise InvalidReferenceError(f"Payload '{payload_id}' was not found.") from exc
 
 
+def _resolve_payload_ids(payload_in: AssessmentCreate) -> list[str]:
+    """
+    Two mutually exclusive selection paths -- see `AssessmentCreate`'s
+    docstring. A built-in `scan_profile` always wins server-side, even
+    if the client also sent `payload_ids` alongside it (those are
+    ignored rather than merged, so there's exactly one source of truth
+    for "why does this assessment have these payloads").
+    """
+    if payload_in.scan_profile not in (None, "custom"):
+        # Raises UnknownScanProfileError / EmptyScanProfileError -- both
+        # subclasses of ScanProfileError, caught by the route as 400/404.
+        return scan_profile_service.resolve_payload_ids(payload_in.scan_profile)
+    return payload_in.payload_ids or []
+
+
 def _to_domain(row: AssessmentORM) -> Assessment:
     return Assessment(
         id=row.id,
@@ -58,6 +74,7 @@ def _to_domain(row: AssessmentORM) -> Assessment:
         target_name=row.target_name,
         payload_ids=list(row.payload_ids or []),
         payload_count=row.payload_count,
+        scan_profile=row.scan_profile,
         status=row.status,
         risk_score=row.risk_score,
         findings_count=row.findings_count,
@@ -82,14 +99,16 @@ def get_assessment(assessment_id: str) -> Assessment:
 
 def create_assessment(payload_in: AssessmentCreate) -> Assessment:
     target_name = _resolve_target_name(payload_in.target_id)
-    _validate_payload_ids(payload_in.payload_ids)
+    resolved_payload_ids = _resolve_payload_ids(payload_in)
+    _validate_payload_ids(resolved_payload_ids)
 
     assessment = Assessment(
         name=payload_in.name,
         target_id=payload_in.target_id,
         target_name=target_name,
-        payload_ids=payload_in.payload_ids,
-        payload_count=len(payload_in.payload_ids),
+        payload_ids=resolved_payload_ids,
+        payload_count=len(resolved_payload_ids),
+        scan_profile=payload_in.scan_profile,
         status=payload_in.status,
         risk_score=payload_in.risk_score,
         findings_count=payload_in.findings_count,
