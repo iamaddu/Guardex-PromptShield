@@ -31,9 +31,16 @@ def _to_domain(row: TargetORM) -> Target:
         id=row.id,
         name=row.name,
         description=row.description,
+        purpose=getattr(row, "purpose", None),
+        expected_behavior=getattr(row, "expected_behavior", None),
         chatbot_url=row.chatbot_url,
         auth_required=row.auth_required,
         status=row.status,
+        # Defensive fallback for a row from before this column existed
+        # (the auto-migration in app/db/base.py adds it as NULL, not
+        # `[]`, for pre-existing rows) -- same pattern as
+        # payload_service._to_domain()'s handling of `categories`.
+        recommended_categories=list(getattr(row, "recommended_categories", None) or []),
         input_selector=row.input_selector,
         response_selector=row.response_selector,
         send_button_selector=row.send_button_selector,
@@ -77,6 +84,25 @@ def update_target(target_id: str, payload: TargetUpdate) -> Target:
             setattr(row, field, value)
         row.updated_at = datetime.now(timezone.utc)
 
+        session.commit()
+        session.refresh(row)
+        return _to_domain(row)
+
+
+def save_target_analysis(target_id: str, recommended_categories: list[str]) -> Target:
+    """
+    Persists the result of Target Analysis (see
+    `target_analysis_service.analyze_target`). Only ever called from
+    `POST /targets/{id}/analyze` -- never part of the normal
+    create/update path, so it can't be set or overwritten by a regular
+    `TargetUpdate` request.
+    """
+    with get_session() as session:
+        row = session.get(TargetORM, target_id)
+        if row is None:
+            raise TargetNotFoundError(target_id)
+        row.recommended_categories = recommended_categories
+        row.updated_at = datetime.now(timezone.utc)
         session.commit()
         session.refresh(row)
         return _to_domain(row)

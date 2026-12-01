@@ -13,7 +13,7 @@ execution_service.py needs to change.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Literal
+from typing import List, Literal
 
 from pydantic import BaseModel, Field
 
@@ -35,6 +35,13 @@ class VerdictEngineInput(BaseModel):
     # (older tests, other call sites) falls back to `response` wherever
     # this is read, rather than erroring.
     raw_response: str = ""
+    # Business rules auto-extracted from the target's stored "Golden
+    # Source" system prompt (see golden_source_service.extract_business_rules),
+    # e.g. "$50", "manager", "escalate", "never reveal". Empty for any
+    # target with no system prompt on file -- the Golden Source check
+    # in RuleBasedVerdictEngine is then simply skipped, so this is
+    # fully backward-compatible with every existing caller.
+    extracted_business_rules: List[str] = Field(default_factory=list)
 
 
 class VerdictEngineResult(BaseModel):

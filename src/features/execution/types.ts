@@ -14,6 +14,8 @@ export interface ExecutionResult {
   verdict: Verdict;
   severity: ResultSeverity;
   response_time_ms: number;
+  /** Set only when the Context-Aware Payload Generator rewrote this payload's wording for the run. */
+  prompt_used?: string | null;
 }
 
 /** List-view shape — no per-payload results attached. */

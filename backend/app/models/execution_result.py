@@ -46,3 +46,9 @@ class ExecutionResult(BaseModel):
     # was actually being tested. Defaults to "" for any existing caller
     # that doesn't set it.
     category: str = ""
+    # See ExecutionResultORM.prompt_used -- set only when the
+    # Context-Aware Payload Generator actually rewrote this payload's
+    # prompt for this run. None means the Payload Library's stored
+    # template was sent unchanged (the default, and the only
+    # possibility before this field existed).
+    prompt_used: str | None = None

@@ -24,9 +24,22 @@ class Target(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     name: str
     description: str | None = None
+    # Optional context used by Target Analysis (see
+    # `app/services/target_analysis_service.py`) to recommend which
+    # OWASP LLM Top 10 categories are most relevant for this chatbot.
+    # Both are entirely optional and have no effect unless "Analyze
+    # Target" is actually run -- a target left with these unset
+    # behaves exactly as it did before these fields existed.
+    purpose: str | None = None
+    expected_behavior: str | None = None
     chatbot_url: str
     auth_required: bool = False
     status: TargetStatus = "active"
+    # Set only via POST /targets/{id}/analyze (see target_analysis_service.py)
+    # -- never accepted through TargetCreate/TargetUpdate, so a normal
+    # create/edit can't touch it. Empty list means "not analyzed yet",
+    # identical to every target that existed before this feature.
+    recommended_categories: list[str] = Field(default_factory=list)
     # Optional CSS selector overrides for this specific target's chat
     # UI, used by BrowserService instead of its generic heuristics (see
     # `_INPUT_SELECTORS` / `_RESPONSE_CONTAINER_SELECTORS` /

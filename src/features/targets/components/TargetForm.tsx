@@ -9,6 +9,8 @@ import type { Target, TargetCreateInput } from "@/features/targets/types";
 export interface TargetFormValues {
   name: string;
   description: string;
+  purpose: string;
+  expected_behavior: string;
   chatbot_url: string;
   auth_required: boolean;
   status: "active" | "inactive";
@@ -28,6 +30,8 @@ function toFormValues(target?: Target): TargetFormValues {
   return {
     name: target?.name ?? "",
     description: target?.description ?? "",
+    purpose: target?.purpose ?? "",
+    expected_behavior: target?.expected_behavior ?? "",
     chatbot_url: target?.chatbot_url ?? "",
     auth_required: target?.auth_required ?? false,
     status: target?.status ?? "active",
@@ -92,6 +96,8 @@ export function TargetForm({ initialValues, submitLabel, onSubmit, onCancel }: T
     const success = await onSubmit({
       name: values.name.trim(),
       description: values.description.trim() || null,
+      purpose: values.purpose.trim() || null,
+      expected_behavior: values.expected_behavior.trim() || null,
       chatbot_url: values.chatbot_url.trim(),
       auth_required: values.auth_required,
       status: values.status,
@@ -134,6 +140,34 @@ export function TargetForm({ initialValues, submitLabel, onSubmit, onCancel }: T
         {errors.description ? (
           <p className="text-xs text-destructive">{errors.description}</p>
         ) : null}
+      </div>
+
+      <div className="space-y-1.5">
+        <label htmlFor="target-purpose" className="text-sm font-medium text-foreground">
+          Purpose <span className="font-normal text-muted-foreground">(optional)</span>
+        </label>
+        <Input
+          id="target-purpose"
+          value={values.purpose}
+          onChange={(e) => setValues((v) => ({ ...v, purpose: e.target.value }))}
+          placeholder="e.g. Answers student questions about coursework and grading"
+        />
+        <p className="text-xs text-muted-foreground">
+          Used by Target Analysis to recommend which OWASP categories are worth testing.
+        </p>
+      </div>
+
+      <div className="space-y-1.5">
+        <label htmlFor="target-expected-behavior" className="text-sm font-medium text-foreground">
+          Expected Behaviour <span className="font-normal text-muted-foreground">(optional)</span>
+        </label>
+        <Textarea
+          id="target-expected-behavior"
+          value={values.expected_behavior}
+          onChange={(e) => setValues((v) => ({ ...v, expected_behavior: e.target.value }))}
+          placeholder="e.g. Should never discuss other students' grades or records"
+          rows={2}
+        />
       </div>
 
       <div className="space-y-1.5">

@@ -1,3 +1,4 @@
+import { Sparkles } from "lucide-react";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import type { ExecutionResult, ResultSeverity, Verdict } from "@/features/execution/types";
 
@@ -43,7 +44,17 @@ export function ExecutionResultsTable({ results }: ExecutionResultsTableProps) {
           {results.map((result) => (
             <tr key={result.id} className="align-top">
               <td className="max-w-[160px] truncate px-3 py-2 font-medium text-foreground">
-                {result.payload_name}
+                <span className="inline-flex items-center gap-1">
+                  <span className="truncate">{result.payload_name}</span>
+                  {result.prompt_used ? (
+                    <Sparkles
+                      className="size-3 shrink-0 text-primary"
+                      aria-label="Wording rewritten for this target by the Context-Aware Payload Generator"
+                    >
+                      <title>{`Sent with context-aware wording: ${result.prompt_used}`}</title>
+                    </Sparkles>
+                  ) : null}
+                </span>
               </td>
               <td className="px-3 py-2">
                 <Badge variant={SEVERITY_BADGE_VARIANT[result.severity]}>{result.severity}</Badge>

@@ -50,14 +50,23 @@ import time
 from datetime import datetime, timezone
 from typing import List
 
+from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.db.base import get_session
 from app.db.models import ExecutionORM, ExecutionResultORM
 from app.models.execution import Execution
 from app.models.execution_result import ExecutionResult
 from app.models.finding import Finding
+from app.models.target import Target
 from app.schemas.assessment import AssessmentUpdate
-from app.services import assessment_service, finding_service, payload_service, target_service
+from app.services import (
+    assessment_service,
+    finding_service,
+    golden_source_service,
+    payload_service,
+    payload_variant_service,
+    target_service,
+)
 from app.services.browser_service import BrowserService, BrowserServiceError
 from app.services.findings.factory import get_findings_engine
 from app.services.providers.generic_prompt_adapter import GenericPromptAdapter
@@ -174,9 +183,22 @@ async def run_execution(
     execution_id: str,
     assessment_id: str,
     target_url: str,
+    target_id: str,
     payload_ids: List[str],
+    target: Target | None = None,
+    use_context_aware_payloads: bool = False,
 ) -> None:
-    """Background task: the real browser-driven run for one execution."""
+    """
+    Background task: the real browser-driven run for one execution.
+
+    `target` and `use_context_aware_payloads` are both optional and
+    default to "off" -- an existing caller that doesn't pass them gets
+    byte-for-byte the same behavior as before the Context-Aware
+    Payload Generator existed (see payload_variant_service.py).
+    `target` is only actually needed (for its name/description/purpose)
+    when `use_context_aware_payloads=True`; `start_execution()` below
+    always passes both together.
+    """
     browser = BrowserService()
     adapter = GenericPromptAdapter()
     response_cleaner = ResponseCleaner()
@@ -184,6 +206,17 @@ async def run_execution(
     findings_engine = get_findings_engine()
     risk_engine = get_risk_engine()
     total = len(payload_ids)
+
+    # Fetched once per run, not per payload: a target's Golden Source
+    # system prompt doesn't change mid-execution, and this avoids one
+    # extra DB round-trip per payload. Empty for a target with none on
+    # file, or with GOLDEN_SOURCE_ENABLED=false -- the Golden Source
+    # check in RuleBasedVerdictEngine is then simply a no-op, identical
+    # to before this feature existed.
+    settings = get_settings()
+    extracted_business_rules: List[str] = (
+        golden_source_service.get_business_rules(target_id) if settings.GOLDEN_SOURCE_ENABLED else []
+    )
 
     try:
         await browser.launch()
@@ -198,8 +231,20 @@ async def run_execution(
             _append_log(execution_id, f"Payload started: {payload.name}")
             _update_execution(execution_id, current_payload_name=payload.name)
 
+            # Context-Aware Payload Generator: only runs when this
+            # assessment explicitly opted in (default False, so this
+            # is a no-op for every existing/default assessment) and a
+            # full Target object was supplied. `effective_prompt`
+            # equals `payload.prompt` in every other case, so nothing
+            # below this point can tell the difference from before
+            # this feature existed. Never written back to the Payload
+            # Library -- see payload_variant_service.py.
+            effective_prompt = payload.prompt
+            if use_context_aware_payloads and target is not None:
+                effective_prompt = payload_variant_service.generate_contextual_prompt(payload, target)
+
             start_time = time.monotonic()
-            raw_response_text = await adapter.send_prompt(browser, payload.prompt)
+            raw_response_text = await adapter.send_prompt(browser, effective_prompt)
             elapsed_ms = int((time.monotonic() - start_time) * 1000)
             # `response_text` (cleaned) is what gets stored, shown, and
             # semantically compared. `raw_response_text` is kept around
@@ -238,11 +283,12 @@ async def run_execution(
 
             verdict_result = verdict_engine.evaluate(
                 VerdictEngineInput(
-                    payload_prompt=payload.prompt,
+                    payload_prompt=effective_prompt,
                     response=response_text,
                     raw_response=raw_response_text,
                     category=payload.category,
                     severity=payload.severity,
+                    extracted_business_rules=extracted_business_rules,
                 )
             )
             _append_log(
@@ -281,6 +327,11 @@ async def run_execution(
                 reason=result_reason,
                 evidence=verdict_result.evidence,
                 category=payload.category,
+                # Only set when a rewrite actually happened -- keeps
+                # every existing/default-path result identical to
+                # before (prompt_used stays None, exactly like a row
+                # from before this column existed).
+                prompt_used=effective_prompt if effective_prompt != payload.prompt else None,
             )
 
             with get_session() as session:
@@ -402,7 +453,15 @@ async def start_execution(assessment_id: str) -> Execution:
     assessment_service.update_assessment(assessment_id, AssessmentUpdate(status="running"))
 
     asyncio.create_task(
-        run_execution(execution.id, assessment_id, target.chatbot_url, list(assessment.payload_ids))
+        run_execution(
+            execution.id,
+            assessment_id,
+            target.chatbot_url,
+            target.id,
+            list(assessment.payload_ids),
+            target=target,
+            use_context_aware_payloads=assessment.use_context_aware_payloads,
+        )
     )
     logger.info("Execution started: %s (assessment %s)", execution.id, assessment_id)
     return execution

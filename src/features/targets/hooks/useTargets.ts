@@ -13,6 +13,11 @@ export function useTargets() {
   const [targets, setTargets] = useState<Target[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Set only by `add()`, right after a successful creation -- lets the
+  // page offer the optional "Analyze this chatbot?" prompt without
+  // changing what `add()` itself returns (still Promise<boolean>, same
+  // as before this feature existed). `edit()` never touches this.
+  const [justCreated, setJustCreated] = useState<Target | undefined>(undefined);
   const toast = useToast();
 
   const load = useCallback(async () => {
@@ -37,6 +42,7 @@ export function useTargets() {
       try {
         const created = await targetsApi.createTarget(input);
         setTargets((current) => [...current, created]);
+        setJustCreated(created);
         toast.success(`"${created.name}" was added.`);
         return true;
       } catch (err) {
@@ -46,6 +52,13 @@ export function useTargets() {
     },
     [toast]
   );
+
+  const clearJustCreated = useCallback(() => setJustCreated(undefined), []);
+
+  /** Applies the result of a successful `analyzeTarget()` call to local state (used by AnalyzeTargetDialog). */
+  const applyAnalyzed = useCallback((updated: Target) => {
+    setTargets((current) => current.map((t) => (t.id === updated.id ? updated : t)));
+  }, []);
 
   const edit = useCallback(
     async (id: string, input: TargetUpdateInput) => {
@@ -77,5 +90,16 @@ export function useTargets() {
     [toast]
   );
 
-  return { targets, isLoading, error, reload: load, add, edit, remove };
+  return {
+    targets,
+    isLoading,
+    error,
+    reload: load,
+    add,
+    edit,
+    remove,
+    justCreated,
+    clearJustCreated,
+    applyAnalyzed,
+  };
 }

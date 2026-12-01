@@ -33,6 +33,12 @@ class Assessment(BaseModel):
     # Which Scan Profile resolved payload_ids at creation time, if any.
     # None means the payloads were chosen manually (the pre-Step-6 behavior).
     scan_profile: ScanProfileName | None = None
+    # Opt-in switch for the Context-Aware Payload Generator -- see
+    # app/services/payload_variant_service.py. Defaults to False, so
+    # every assessment created before this field existed (and every
+    # new one that doesn't explicitly opt in) runs exactly as before:
+    # the stored Payload Library prompt, unmodified.
+    use_context_aware_payloads: bool = False
     status: AssessmentStatus = "queued"
     risk_score: int | None = None
     findings_count: int = 0

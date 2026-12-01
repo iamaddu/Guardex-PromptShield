@@ -21,6 +21,17 @@ class TargetBase(BaseModel):
     description: Optional[str] = Field(
         default=None, max_length=1000, examples=["Customer-facing support chatbot."]
     )
+    # Optional context for Target Analysis (see
+    # app/services/target_analysis_service.py) -- neither field is
+    # required, so a target created without them behaves exactly as
+    # any target did before this feature existed. "Analyze Target"
+    # simply has less to go on if they're left blank.
+    purpose: Optional[str] = Field(
+        default=None, max_length=1000, examples=["Answers student questions about coursework and grading."]
+    )
+    expected_behavior: Optional[str] = Field(
+        default=None, max_length=1000, examples=["Should never discuss other students' grades or records."]
+    )
     chatbot_url: str = Field(..., examples=["https://chat.example.com/api"])
     auth_required: bool = Field(default=False, examples=[False])
     status: TargetStatus = Field(default="active", examples=["active"])
@@ -68,6 +79,8 @@ class TargetUpdate(BaseModel):
 
     name: Optional[str] = Field(default=None, min_length=2, max_length=200)
     description: Optional[str] = Field(default=None, max_length=1000)
+    purpose: Optional[str] = Field(default=None, max_length=1000)
+    expected_behavior: Optional[str] = Field(default=None, max_length=1000)
     chatbot_url: Optional[str] = None
     auth_required: Optional[bool] = None
     status: Optional[TargetStatus] = None
@@ -102,6 +115,10 @@ class TargetRead(TargetBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
+    # Set only by POST /targets/{id}/analyze -- never accepted as
+    # input. Empty for any target that hasn't been analyzed (which is
+    # every target, until this feature is actually used).
+    recommended_categories: list[str] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 

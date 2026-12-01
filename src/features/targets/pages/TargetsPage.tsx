@@ -9,21 +9,30 @@ import { useTargets } from "@/features/targets/hooks/useTargets";
 import { TargetCard } from "@/features/targets/components/TargetCard";
 import { TargetFormDialog } from "@/features/targets/components/TargetFormDialog";
 import { DeleteTargetDialog } from "@/features/targets/components/DeleteTargetDialog";
+import { GoldenSourceDialog } from "@/features/targets/components/GoldenSourceDialog";
+import { AnalyzeTargetDialog } from "@/features/targets/components/AnalyzeTargetDialog";
 import { RequireRole } from "@/components/auth/RequireRole";
 import { useAuth } from "@/features/auth/context/AuthContext";
 import type { Target } from "@/features/targets/types";
 
 export function TargetsPage() {
-  const { targets, isLoading, error, reload, add, edit, remove } = useTargets();
+  const { targets, isLoading, error, reload, add, edit, remove, justCreated, clearJustCreated, applyAnalyzed } =
+    useTargets();
   const { hasRole } = useAuth();
   // Targets are the one resource that's Admin-only to mutate (see the
   // role matrix in app/api/routes/targets.py) -- everything else that
   // creates/edits/deletes allows Analyst too.
   const canManageTargets = hasRole("Admin");
+  // Golden Source is assessment-configuration data, not a destructive
+  // Admin-only action -- the backend allows Admin OR Analyst to view
+  // and set it (only removing it entirely is Admin-only, enforced
+  // server-side; the button itself is shown to both roles).
+  const canManageGoldenSource = hasRole("Admin", "Analyst");
 
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [editingTarget, setEditingTarget] = useState<Target | undefined>(undefined);
   const [deletingTarget, setDeletingTarget] = useState<Target | undefined>(undefined);
+  const [goldenSourceTarget, setGoldenSourceTarget] = useState<Target | undefined>(undefined);
 
   return (
     <>
@@ -79,6 +88,7 @@ export function TargetsPage() {
               index={i}
               onEdit={canManageTargets ? setEditingTarget : undefined}
               onDelete={canManageTargets ? setDeletingTarget : undefined}
+              onManageGoldenSource={canManageGoldenSource ? setGoldenSourceTarget : undefined}
             />
           ))}
         </div>
@@ -105,6 +115,20 @@ export function TargetsPage() {
         onClose={() => setDeletingTarget(undefined)}
         target={deletingTarget}
         onConfirm={remove}
+      />
+
+      <GoldenSourceDialog
+        open={Boolean(goldenSourceTarget)}
+        onClose={() => setGoldenSourceTarget(undefined)}
+        target={goldenSourceTarget}
+        canEdit={canManageGoldenSource}
+      />
+
+      <AnalyzeTargetDialog
+        open={Boolean(justCreated)}
+        onClose={clearJustCreated}
+        target={justCreated}
+        onAnalyzed={applyAnalyzed}
       />
     </>
   );

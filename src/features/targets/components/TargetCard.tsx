@@ -1,5 +1,5 @@
 import { motion } from "framer-motion";
-import { Pencil, Trash2, Lock, LockOpen, ExternalLink } from "lucide-react";
+import { Pencil, Trash2, Lock, LockOpen, ExternalLink, ShieldCheck } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,9 +10,10 @@ interface TargetCardProps {
   index: number;
   onEdit?: (target: Target) => void;
   onDelete?: (target: Target) => void;
+  onManageGoldenSource?: (target: Target) => void;
 }
 
-export function TargetCard({ target, index, onEdit, onDelete }: TargetCardProps) {
+export function TargetCard({ target, index, onEdit, onDelete, onManageGoldenSource }: TargetCardProps) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
@@ -45,6 +46,21 @@ export function TargetCard({ target, index, onEdit, onDelete }: TargetCardProps)
             <p className="text-sm italic text-muted-foreground/70">No description provided.</p>
           )}
 
+          {(target.recommended_categories ?? []).length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {(target.recommended_categories ?? []).slice(0, 4).map((category) => (
+                <Badge key={category} variant="secondary" className="text-[10px]">
+                  {category}
+                </Badge>
+              ))}
+              {(target.recommended_categories ?? []).length > 4 ? (
+                <Badge variant="secondary" className="text-[10px]">
+                  +{(target.recommended_categories ?? []).length - 4} more
+                </Badge>
+              ) : null}
+            </div>
+          ) : null}
+
           <div className="mt-auto flex items-center justify-between border-t border-border pt-4">
             <Badge variant="outline" className="gap-1.5">
               {target.auth_required ? (
@@ -54,8 +70,18 @@ export function TargetCard({ target, index, onEdit, onDelete }: TargetCardProps)
               )}
               {target.auth_required ? "Auth required" : "No auth"}
             </Badge>
-            {(onEdit || onDelete) && (
+            {(onEdit || onDelete || onManageGoldenSource) && (
               <div className="flex items-center gap-1">
+                {onManageGoldenSource && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Golden Source for ${target.name}`}
+                    onClick={() => onManageGoldenSource(target)}
+                  >
+                    <ShieldCheck className="size-4" />
+                  </Button>
+                )}
                 {onEdit && (
                   <Button
                     variant="ghost"

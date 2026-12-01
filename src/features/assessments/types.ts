@@ -8,6 +8,8 @@ export interface Assessment {
   target_name: string;
   payload_ids: string[];
   payload_count: number;
+  /** Opt-in: when true, the Context-Aware Payload Generator rewrites payload wording for this target at execution time. */
+  use_context_aware_payloads: boolean;
   status: AssessmentStatus;
   risk_score: number | null;
   findings_count: number;
@@ -25,6 +27,7 @@ export interface AssessmentCreateInput {
   name: string;
   target_id: string;
   payload_ids: string[];
+  use_context_aware_payloads?: boolean;
   status?: AssessmentStatus;
   risk_score?: number | null;
   findings_count?: number;

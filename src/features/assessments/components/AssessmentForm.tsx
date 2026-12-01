@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -23,6 +23,7 @@ export interface AssessmentFormValues {
   name: string;
   target_id: string;
   payload_ids: string[];
+  use_context_aware_payloads: boolean;
   status: AssessmentStatus;
   risk_score: string;
   findings_count: string;
@@ -40,6 +41,7 @@ function toFormValues(assessment?: Assessment): AssessmentFormValues {
     name: assessment?.name ?? "",
     target_id: assessment?.target_id ?? "",
     payload_ids: assessment?.payload_ids ?? [],
+    use_context_aware_payloads: assessment?.use_context_aware_payloads ?? false,
     status: assessment?.status ?? "queued",
     risk_score: assessment?.risk_score != null ? String(assessment.risk_score) : "",
     findings_count: assessment?.findings_count != null ? String(assessment.findings_count) : "0",
@@ -61,6 +63,45 @@ export function AssessmentForm({
   const [scanProfile, setScanProfile] = useState<ScanProfileKey>("custom");
   const [isApplyingProfile, setIsApplyingProfile] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
+
+  // Recommended Categories: auto-loaded from the selected target's
+  // Target Analysis result (see AnalyzeTargetDialog / target_analysis_service).
+  // Purely a convenience pre-check -- the analyst can enable, disable,
+  // or fully replace the payload selection below at any time, and this
+  // never applies at all when editing an existing assessment (only
+  // when picking a target while creating a new one), so nothing about
+  // editing an existing assessment changes.
+  const [checkedCategories, setCheckedCategories] = useState<string[]>([]);
+  const selectedTarget = targets.find((t) => t.id === values.target_id);
+
+  useEffect(() => {
+    if (initialValues) return; // never auto-apply when editing an existing assessment
+    if (!values.target_id) {
+      setCheckedCategories([]);
+      return;
+    }
+    const target = targets.find((t) => t.id === values.target_id);
+    const recommended = target?.recommended_categories ?? [];
+    setCheckedCategories(recommended);
+    if (recommended.length > 0) {
+      const matchingIds = payloads
+        .filter((p) => p.categories.some((c) => recommended.includes(c)))
+        .map((p) => p.id);
+      setValues((v) => ({ ...v, payload_ids: matchingIds }));
+      setScanProfile("custom");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [values.target_id]);
+
+  function toggleCategory(category: string) {
+    const next = checkedCategories.includes(category)
+      ? checkedCategories.filter((c) => c !== category)
+      : [...checkedCategories, category];
+    setCheckedCategories(next);
+    const matchingIds = payloads.filter((p) => p.categories.some((c) => next.includes(c))).map((p) => p.id);
+    setValues((v) => ({ ...v, payload_ids: matchingIds }));
+    setScanProfile("custom");
+  }
 
   async function handleScanProfileChange(key: ScanProfileKey) {
     setScanProfile(key);
@@ -142,6 +183,7 @@ export function AssessmentForm({
       target_id: values.target_id,
       scan_profile: scanProfile === "custom" ? null : scanProfile,
       payload_ids: values.payload_ids,
+      use_context_aware_payloads: values.use_context_aware_payloads,
       status: values.status,
       risk_score: values.risk_score.trim() === "" ? null : Number(values.risk_score),
       findings_count: values.findings_count.trim() === "" ? 0 : Number(values.findings_count),
@@ -217,6 +259,29 @@ export function AssessmentForm({
         {errors.target_id ? <p className="text-xs text-destructive">{errors.target_id}</p> : null}
       </div>
 
+      {selectedTarget && (selectedTarget.recommended_categories ?? []).length > 0 ? (
+        <div className="space-y-1.5 rounded-md border border-border bg-white/[0.02] p-3">
+          <p className="text-sm font-medium text-foreground">Recommended Categories</p>
+          <p className="text-xs text-muted-foreground">
+            From Target Analysis of "{selectedTarget.name}" — pre-checked below. Enable, disable,
+            or ignore these; the payload checklist stays fully editable either way.
+          </p>
+          <div className="flex flex-wrap gap-x-4 gap-y-2 pt-1">
+            {(selectedTarget.recommended_categories ?? []).map((category) => (
+              <label key={category} className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
+                <input
+                  type="checkbox"
+                  checked={checkedCategories.includes(category)}
+                  onChange={() => toggleCategory(category)}
+                  className="size-4 shrink-0 rounded border-input bg-surface accent-primary"
+                />
+                {category}
+              </label>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
       <div className="space-y-1.5">
         <label htmlFor="assessment-scan-profile" className="text-sm font-medium text-foreground">
           Scan Profile
@@ -283,6 +348,26 @@ export function AssessmentForm({
           <p className="text-xs text-destructive">{errors.payload_ids}</p>
         ) : null}
       </div>
+
+      <label className="flex cursor-pointer items-start gap-3 rounded-md border border-border p-3">
+        <input
+          type="checkbox"
+          checked={values.use_context_aware_payloads}
+          onChange={(e) => setValues((v) => ({ ...v, use_context_aware_payloads: e.target.checked }))}
+          className="mt-0.5 size-4 shrink-0 rounded border-input bg-surface accent-primary"
+        />
+        <span>
+          <span className="block text-sm font-medium text-foreground">
+            AI Context-Aware Payload Wording
+          </span>
+          <span className="block text-xs text-muted-foreground">
+            Optional. When enabled, each selected payload's wording is rewritten for this
+            target's specific context at run time (same attack technique, contextual example) —
+            the Payload Library itself is never modified, and the rewritten prompts only exist
+            for this assessment's execution.
+          </span>
+        </span>
+      </label>
 
       <div className="space-y-1.5">
         <p className="text-sm font-medium text-foreground">Status</p>

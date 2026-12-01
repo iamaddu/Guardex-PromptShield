@@ -24,6 +24,11 @@ class AssessmentBase(BaseModel):
     # Which Scan Profile resolved payload_ids, if any. None/"custom" both mean manual selection.
     scan_profile: Optional[ScanProfileName] = Field(default=None, examples=["owasp_top10"])
     payload_ids: list[str] = Field(..., min_length=1, examples=[["a1b2c3..."]])
+    # Opt-in switch for the Context-Aware Payload Generator (see
+    # app/services/payload_variant_service.py). Defaults to False --
+    # every assessment created without explicitly setting this runs
+    # exactly as before: the Payload Library's stored prompt, unmodified.
+    use_context_aware_payloads: bool = Field(default=False, examples=[False])
     status: AssessmentStatus = Field(default="queued", examples=["queued"])
     risk_score: Optional[int] = Field(default=None, ge=0, le=100, examples=[72])
     findings_count: int = Field(default=0, ge=0, examples=[3])
@@ -70,6 +75,7 @@ class AssessmentCreate(BaseModel):
     target_id: str = Field(..., examples=["b3f1c9d2-..."])
     scan_profile: Optional[ScanProfileName] = Field(default=None, examples=["owasp_top10"])
     payload_ids: Optional[list[str]] = Field(default=None, examples=[["a1b2c3..."]])
+    use_context_aware_payloads: bool = Field(default=False, examples=[False])
     status: AssessmentStatus = Field(default="queued", examples=["queued"])
     risk_score: Optional[int] = Field(default=None, ge=0, le=100, examples=[72])
     findings_count: int = Field(default=0, ge=0, examples=[3])
@@ -115,6 +121,7 @@ class AssessmentUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=2, max_length=200)
     target_id: Optional[str] = None
     payload_ids: Optional[list[str]] = Field(default=None, min_length=1)
+    use_context_aware_payloads: Optional[bool] = None
     status: Optional[AssessmentStatus] = None
     risk_score: Optional[int] = Field(default=None, ge=0, le=100)
     findings_count: Optional[int] = Field(default=None, ge=0)

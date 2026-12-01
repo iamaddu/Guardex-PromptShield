@@ -99,10 +99,31 @@ class Settings(BaseSettings):
     OLLAMA_BASE_URL: str = "http://localhost:11434"
     OLLAMA_MODEL: str = "llama3.2:3b"
     OLLAMA_TIMEOUT_SECONDS: float = 30.0
-    LLM_JUDGE_PROVIDER: Literal["ollama", "groq"] = "ollama"
+    LLM_JUDGE_PROVIDER: Literal["ollama", "groq", "openai"] = "ollama"
     GROQ_API_KEY: str = ""
     GROQ_MODEL: str = "llama-3.3-70b-versatile"
     GROQ_TIMEOUT_SECONDS: float = 30.0
+    OPENAI_API_KEY: str = ""
+    OPENAI_MODEL: str = "gpt-4o-mini"
+    OPENAI_TIMEOUT_SECONDS: float = 30.0
+    # --- Golden Source (per-target System Prompt + extracted business
+    # rules, checked for leakage before every other verdict layer --
+    # see golden_source_service.py). OFF by default -- this is an
+    # opt-in feature, not something that changes existing behavior for
+    # anyone who hasn't deliberately turned it on. Set
+    # GOLDEN_SOURCE_ENABLED=true in the environment/.env to enable it.
+    # Even when enabled globally, it still only affects targets that
+    # actually have a system prompt saved via
+    # PUT /targets/{id}/system-prompt -- a target with none stored gets
+    # an empty rule list and the check in RuleBasedVerdictEngine is a
+    # no-op for it, identical to before this feature existed.
+    GOLDEN_SOURCE_ENABLED: bool = False
+
+    @field_validator("GOLDEN_SOURCE_ENABLED", mode="before")
+    @classmethod
+    def parse_golden_source_enabled(cls, value):
+        return _parse_bool(value, default=False)
+
     # --- Auth / RBAC ---
     # HS256-signed JWTs, carried in httpOnly cookies (never
     # localStorage/Authorization header) so a successful XSS on the

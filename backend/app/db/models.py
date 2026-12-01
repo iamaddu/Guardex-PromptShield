@@ -49,9 +49,18 @@ class TargetORM(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_new_id)
     name: Mapped[str] = mapped_column(String, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Optional Target Analysis input (see app/models/target.py) -- both
+    # nullable, added via the auto-migration in app/db/base.py, so any
+    # existing row just gets NULL here and behaves as "not set".
+    purpose: Mapped[str | None] = mapped_column(Text, nullable=True)
+    expected_behavior: Mapped[str | None] = mapped_column(Text, nullable=True)
     chatbot_url: Mapped[str] = mapped_column(String, nullable=False)
     auth_required: Mapped[bool] = mapped_column(default=False)
     status: Mapped[str] = mapped_column(String, default="active")
+    # Populated only by POST /targets/{id}/analyze (target_analysis_service.py).
+    # Defaults to an empty list -- same as "never analyzed" -- for every
+    # target that existed before this column was added.
+    recommended_categories: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     input_selector: Mapped[str | None] = mapped_column(String, nullable=True)
     response_selector: Mapped[str | None] = mapped_column(String, nullable=True)
     send_button_selector: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -133,6 +142,12 @@ class AssessmentORM(Base):
     # payload_ids, never re-resolves the profile, so it stays stable even if the Payload
     # Library changes later.
     scan_profile: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Opt-in switch for the Context-Aware Payload Generator (see
+    # app/services/payload_variant_service.py). False (the default,
+    # same value every pre-existing assessment gets via the
+    # auto-migration) reproduces the exact original behavior: the
+    # stored Payload Library prompt is sent to the target as-is.
+    use_context_aware_payloads: Mapped[bool] = mapped_column(default=False, nullable=False)
     status: Mapped[str] = mapped_column(String, default="queued")
     risk_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     findings_count: Mapped[int] = mapped_column(Integer, default=0)
@@ -173,6 +188,15 @@ class ExecutionResultORM(Base):
     reason: Mapped[str] = mapped_column(Text, default="")
     evidence: Mapped[str] = mapped_column(Text, default="")
     category: Mapped[str] = mapped_column(String, default="")
+    # The actual prompt text sent to the target, ONLY when it differs
+    # from the Payload Library's stored template -- i.e. only when the
+    # assessment had `use_context_aware_payloads=True` and the
+    # Context-Aware Payload Generator successfully produced a variant
+    # (see payload_variant_service.py). NULL means "the stored
+    # template was sent unchanged", which is every result that existed
+    # before this column, and every result from an assessment that
+    # never opts into the feature.
+    prompt_used: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class FindingORM(Base):
@@ -189,6 +213,27 @@ class FindingORM(Base):
     recommendation: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String, default="Open")
     created_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class TargetSystemPromptORM(Base):
+    """
+    Storage for `app/models/target_system_prompt.py::TargetSystemPrompt` --
+    one row per target (see `golden_source_service.py`). `extracted_rules`
+    is a JSON list of short strings, not full sentences, so this table
+    stays small even for a target with a long system prompt: typically
+    a handful of dollar amounts / escalation keywords / confidentiality
+    markers per target, a few hundred bytes at most (see the storage
+    note in golden_source_service.py).
+    """
+
+    __tablename__ = "target_system_prompts"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_new_id)
+    target_id: Mapped[str] = mapped_column(String, nullable=False, unique=True, index=True)
+    prompt_text: Mapped[str] = mapped_column(Text, nullable=False)
+    extracted_rules: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    updated_at: Mapped[datetime] = mapped_column(default=_now)
 
 
 class ReportORM(Base):

@@ -37,6 +37,10 @@ class ExecutionResultRead(BaseModel):
     confidence: int = 0
     reason: str = ""
     evidence: str = ""
+    # Set only when the Context-Aware Payload Generator rewrote this
+    # payload's prompt for this run (see payload_variant_service.py).
+    # None means the Payload Library's stored template was sent as-is.
+    prompt_used: Optional[str] = None
 
 
 class ExecutionRead(BaseModel):
